@@ -2014,7 +2014,7 @@ function cvGroupBox(){
     for(const ev of ['pointerdown','dblclick'])bar.addEventListener(ev,e=>e.stopPropagation());
     bar.onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;e.stopPropagation();
       b.dataset.k==='group'?cvGroupSel(true):b.dataset.k==='ungroup'?cvGroupSel(false):cvAlign(b.dataset.k);};}
-  {const bar=g.querySelector('.cv-abar'),n=cvUnits().length,one=cvOneGroup(),ico=k=>`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${CV_AI[k]}</svg>`;
+  {const bar=g.querySelector('.cv-abar'),n=cvUnits().length,one=cvOneGroup(),ico=k=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" shape-rendering="crispEdges">${CV_AI[k]}</svg>`;
     const b=(k,t,min)=>`<button type="button" data-k="${k}" title="${t}"${n<min?' disabled':''}>${ico(k)}</button>`;
     bar.innerHTML=b('l','Align left',2)+b('c','Align centre, left to right',2)+b('r','Align right',2)+'<i></i>'+b('t','Align top',2)+b('m','Align middle, top to bottom',2)+b('b','Align bottom',2)
       +'<i></i>'+b('dh','Space evenly, left to right (3 or more)',3)+b('dv','Space evenly, top to bottom (3 or more)',3)
@@ -2025,16 +2025,17 @@ function cvGroupBox(){
 }
 // Align, space evenly, group (Miro). A unit is what moves as one: a group, a frame with what sits inside it, or a single item.
 // Arrows are never units: they follow the cards they join.
-const CV_AI={l:'<path d="M4 3v18"/><rect x="8" y="6" width="12" height="4" rx="1"/><rect x="8" y="14" width="7" height="4" rx="1"/>',
-  c:'<path d="M12 3v18"/><rect x="5" y="6" width="14" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/>',
-  r:'<path d="M20 3v18"/><rect x="4" y="6" width="12" height="4" rx="1"/><rect x="9" y="14" width="7" height="4" rx="1"/>',
-  t:'<path d="M3 4h18"/><rect x="6" y="8" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="7" rx="1"/>',
-  m:'<path d="M3 12h18"/><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/>',
-  b:'<path d="M3 20h18"/><rect x="6" y="4" width="4" height="12" rx="1"/><rect x="14" y="9" width="4" height="7" rx="1"/>',
-  dh:'<path d="M4 3v18M20 3v18"/><rect x="9" y="7" width="6" height="10" rx="1"/>',
-  dv:'<path d="M3 4h18M3 20h18"/><rect x="7" y="9" width="10" height="6" rx="1"/>',
-  group:'<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><rect x="7" y="7" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/>',
-  ungroup:'<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>'};
+// drawn on a 16 px grid as solid shapes on whole pixels, snapped to the screen's pixels (crispEdges): 2 px strokes scaled from a 24 grid looked blurred at this size
+const CV_AI={l:'<rect x="2" y="1" width="1" height="14"/><rect x="5" y="4" width="9" height="3"/><rect x="5" y="9" width="5" height="3"/>',
+  c:'<rect x="7" y="1" width="1" height="14"/><rect x="2" y="4" width="11" height="3"/><rect x="4" y="9" width="7" height="3"/>',
+  r:'<rect x="13" y="1" width="1" height="14"/><rect x="2" y="4" width="9" height="3"/><rect x="6" y="9" width="5" height="3"/>',
+  t:'<rect x="1" y="2" width="14" height="1"/><rect x="4" y="5" width="3" height="9"/><rect x="9" y="5" width="3" height="5"/>',
+  m:'<rect x="1" y="7" width="14" height="1"/><rect x="4" y="2" width="3" height="11"/><rect x="9" y="4" width="3" height="7"/>',
+  b:'<rect x="1" y="13" width="14" height="1"/><rect x="4" y="2" width="3" height="9"/><rect x="9" y="6" width="3" height="5"/>',
+  dh:'<rect x="2" y="1" width="1" height="14"/><rect x="13" y="1" width="1" height="14"/><rect x="6" y="4" width="4" height="8"/>',
+  dv:'<rect x="1" y="2" width="14" height="1"/><rect x="1" y="13" width="14" height="1"/><rect x="4" y="6" width="8" height="4"/>',
+  group:'<rect x="1.5" y="1.5" width="13" height="13" fill="none" stroke="currentColor" stroke-dasharray="2 2"/><rect x="4" y="4" width="4" height="4"/><rect x="8" y="8" width="4" height="4"/>',
+  ungroup:'<rect x="2" y="2" width="5" height="5"/><rect x="9" y="9" width="5" height="5"/>'};
 function cvUnits(){
   const key=new Map(),sel=cvBoard.items.filter(i=>cvSel.has(i.id)&&i.type!=='arrow');
   for(const f of sel)if(f.type==='area'){key.set(f,f.group||f.id);for(const i of cvInside(f))key.set(i,f.group||f.id);}
@@ -2622,7 +2623,7 @@ const CV_MI={mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11
   open:'<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   doc:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
   del:'<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>'};
-CV_MI.group=CV_AI.group;CV_MI.ungroup=CV_AI.ungroup;
+CV_MI.group='<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><rect x="7" y="7" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/>';CV_MI.ungroup='<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>';
 function cvItemMenu(it,el,btn){
   const m=$('#menu');if(!m.hidden&&m.dataset.item===it.id){menuClose();return;}   // tap ⋯ again: close
   if(!cvSel.has(it.id))cvSelect(it.id);
