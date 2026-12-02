@@ -2058,7 +2058,7 @@ function cvCloneInto(its,dx,dy){
   const ids=new Map(),out=[],stamp=Date.now().toString(36);
   [...its].sort((a,b)=>(a.z||1)-(b.z||1)).forEach(o=>{
     const it=JSON.parse(JSON.stringify(o));ids.set(o.id,it.id='c'+stamp+(cvUidN++));
-    delete it.run;delete it.agent;   // a copy is yours: not tied to an agent's task or marked as an agent's work
+    delete it.run;delete it.agent;delete it.back;   // a copy is yours: not tied to an agent's task or marked as an agent's work
     it.x+=dx;it.y+=dy;it.z=++cvBoard.maxZ;out.push(it);
   });
   out.forEach(it=>{if(it.type==='arrow'){it.from=ids.get(it.from);it.to=ids.get(it.to);}});
@@ -2494,7 +2494,7 @@ function cvItemEl(it){
     const group=cvBoard.items.filter(i=>cvSel.has(i.id)&&i.type!=='arrow');
     for(const f of group.filter(i=>i.type==='area'))   // a frame carries what sits inside it (Miro)
       for(const i of cvInside(f))if(!group.includes(i))group.push(i);
-    if(it.type!=='area'&&group.length===1){it.z=++cvBoard.maxZ;el.style.zIndex=it.z;}
+    if(it.type!=='area'&&group.length===1&&!it.back){it.z=++cvBoard.maxZ;el.style.zIndex=it.z;}
     const world=$('#cvWorld');let start=group.map(i=>({i,x:i.x,y:i.y,el:i===it?el:world.querySelector(`.cv-item[data-id="${i.id}"]`)}));
     const sx=e.clientX,sy=e.clientY;let moved=false;
     const mv=ev=>{if(CV_PINCH.used)return;if(!moved&&Math.abs(ev.clientX-sx)+Math.abs(ev.clientY-sy)>3){moved=true;
@@ -2555,6 +2555,8 @@ const CV_MI={mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11
   link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   dl:'<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
   none:'<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3"/><path d="M9 9l6 6M15 9l-6 6"/>',
+  front:'<rect x="3" y="3" width="12" height="12" rx="2" fill="currentColor"/><path d="M19 9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2"/>',
+  back:'<rect x="9" y="9" width="12" height="12" rx="2" fill="currentColor"/><path d="M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2"/>',
   why:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.5"/>',
   open:'<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   doc:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
@@ -2568,6 +2570,7 @@ function cvItemMenu(it,el,btn){
     ${pic?`<button data-a="link" title="${it.url?'Edit the link on this picture':'Add a link to this picture'}">${ico('link')}Link</button>`:''}
     ${pic&&!it.uploading?`<button data-a="crop">${ico('crop')}Crop</button>`:''}
     ${it.suggest?`<button data-a="suggest">${ico('doc')}Start this task</button>`:''}
+    ${it.type!=='arrow'?`<button data-a="front">${ico('front')}Bring to front</button><button data-a="back">${ico('back')}Send to back</button>`:''}
     <button data-a="why">${ico('why')}Why is this here?</button>
     ${it.vnote?'':`<button data-a="voice">${ico('mic')}${it.voice?'Record your reason again':'Record why you added this'}</button>`}
     ${it.type==='note'&&!it.card&&!it.ask&&String(it.text||'').trim()?`<button data-a="md">${ico('doc')}Turn into a .md document</button><button data-a="pdf">${ico('doc')}Turn into a PDF document</button><button data-a="sub">${ico('open')}Post on Substack (draft first)</button>`:''}
@@ -2580,6 +2583,8 @@ function cvItemMenu(it,el,btn){
     on('crop',()=>cvCropOpen(it));
     on('link',()=>cvLinkPopOpen(it,el));
     on('del',()=>cvDrop([it.id]));
+    on('front',()=>cvOrder(true));
+    on('back',()=>cvOrder(false));
     on('dl',()=>cvSaveDownload(dl));
     on('why',()=>cvWhyOpen(it));
     on('voice',()=>cvVoiceWhy(it));
@@ -2720,16 +2725,35 @@ function cvHistoryDownload(){
 }
 
 // the ⋯ on a group: what you can do to everything selected at once (phones have no Delete key)
+// Bring to front / Send to back (Miro), for the selection. A frame takes what sits inside it along, and the moved items keep
+// their own order. Sent to back, an item goes behind every other item but stays in front of the frames it sits in, and a
+// press no longer lifts it (it.back) until it is brought to the front again. z is never 0: 0 draws as 1.
+function cvOrder(front){
+  const z=i=>i.z||1,sel=cvWithContents(cvSel).filter(i=>i.type!=='arrow').sort((a,b)=>z(a)-z(b)),k=sel.length;if(!k)return;
+  const rest=cvBoard.items.filter(i=>i.type!=='arrow'&&!sel.includes(i));
+  if(front)sel.forEach(i=>{i.z=++cvBoard.maxZ;delete i.back;});
+  else{
+    const frames=sel.some(i=>i.type==='area')?[]:rest.filter(f=>f.type==='area'&&sel.some(i=>cvInside(f).includes(i))).map(z);
+    let v;
+    if(frames.length){v=Math.max(...frames);rest.forEach(i=>{if(z(i)>v)i.z=z(i)+k+1;});cvBoard.maxZ+=k+1;}
+    else v=Math.min(0,...rest.map(z))-k-1;
+    sel.forEach(i=>{v++;if(!v)v++;i.z=v;if(cvSel.has(i.id)&&i.type!=='area')i.back=true;});   // what a frame carried along still lifts on a press
+  }
+  const keep=[...cvSel];cvRender();cvSelect(keep);cvSave();
+}
 function cvGroupMenu(btn){
   const m=$('#menu');if(!m.hidden&&m.dataset.item==='group'){menuClose();return;}
   const its=cvBoard.items.filter(i=>cvSel.has(i.id)),dls=its.map(cvDownload).filter(Boolean);
   const ico=k=>`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${CV_MI[k]}</svg>`;
   menuOpen(btn,`${dls.length?`<button data-a="dl">${ico('dl')}Download ${dls.length<its.length?`${dls.length} of ${its.length} items`:`${its.length} items`}</button>`:''}
+    ${its.some(i=>i.type!=='arrow')?`<button data-a="front">${ico('front')}Bring to front</button><button data-a="back">${ico('back')}Send to back</button>`:''}
     <button data-a="none">${ico('none')}Deselect</button>
     <button class="danger" data-a="del">${ico('del')}Delete these ${its.length} items</button>`,mm=>{
     mm.classList.add('cv-itemmenu');mm.dataset.item='group';
     const on=(a,f)=>{const b=mm.querySelector(`[data-a="${a}"]`);if(b)b.onclick=e=>{e.stopPropagation();menuClose();f();};};
     on('none',()=>cvSelect(null));
+    on('front',()=>cvOrder(true));
+    on('back',()=>cvOrder(false));
     on('del',()=>{if(confirm(`Delete these ${its.length} items? This cannot be undone.`))cvDrop(its.map(i=>i.id));});
     on('dl',()=>dls.forEach((d,n)=>setTimeout(()=>cvSaveDownload(d),n*400)));   // one at a time: browsers drop downloads that start together
   });
