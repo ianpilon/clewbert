@@ -538,6 +538,13 @@
   .cv-note:not(.plain) .frame .mk-hl{background:color-mix(in srgb,var(--fold-c,#f7954a) 70%,transparent);color:inherit}   /* on a sticky: a stronger tone of its own colour, so it shows on yellow */
   .cv-fmt{position:fixed;z-index:96;display:flex;gap:2px;padding:3px;transform:translate(-50%,calc(-100% - 8px))}
   .cv-fmt[hidden]{display:none}
+  /* the bar above two or more selected items (Miro): align, space evenly, group. Same size on screen at any zoom */
+  .cv-abar{position:absolute;left:50%;bottom:100%;display:flex;align-items:center;gap:2px;padding:3px;pointer-events:auto;white-space:nowrap;transform-origin:50% 100%;transform:translate(-50%,calc(-14px / var(--zs,1))) scale(calc(1 / var(--zs,1)))}
+  .cv-abar.below{bottom:auto;top:100%;transform-origin:50% 0;transform:translate(-50%,calc(14px / var(--zs,1))) scale(calc(1 / var(--zs,1)))}
+  .cv-abar button{min-width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--ink);display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;padding:0 8px;font:inherit;font-size:13px}
+  .cv-abar button:hover{background:var(--hair)}
+  .cv-abar button:disabled{opacity:.3;cursor:default;background:transparent}
+  .cv-abar i{width:1px;height:20px;background:var(--border);margin:0 3px}
   .cv-fmt button{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--ink);display:grid;place-items:center;cursor:pointer;padding:0}
   .cv-fmt button:hover{background:var(--hair)}
   .cv-fmt button.on{background:color-mix(in srgb,#3b82f6 16%,transparent);color:#3b82f6}
@@ -1989,8 +1996,11 @@ function cvRender(){
    selects what it touches (a frame only when the box covers all of it). Two or more selected get one group box:
    drag any of them to move all, drag its corner to scale all (positions, sizes and note text together). */
 function cvSelect(ids,add){if(!add)cvSel=new Set();(Array.isArray(ids)?ids:ids?[ids]:[]).forEach(i=>cvSel.add(i));cvMarkSel();}
-function cvToggle(id){if(cvSel.has(id))cvSel.delete(id);else cvSel.add(id);cvMarkSel();}
+function cvToggle(id){const it=cvBoard.items.find(i=>i.id===id),ids=it&&it.group?cvBoard.items.filter(i=>i.group===it.group).map(i=>i.id):[id];   // a group goes in or out whole
+  const on=cvSel.has(id);ids.forEach(i=>on?cvSel.delete(i):cvSel.add(i));cvMarkSel();}
 function cvMarkSel(){
+  if(cvBoard){const gs=new Set(cvBoard.items.filter(i=>i.group&&cvSel.has(i.id)).map(i=>i.group));   // grouped items (it.group) select as one
+    if(gs.size)cvBoard.items.forEach(i=>{if(gs.has(i.group))cvSel.add(i.id);});}
   const w=$('#cvWorld');w.querySelectorAll('.cv-item').forEach(el=>el.classList.toggle('sel',cvSel.has(el.dataset.id)));
   w.classList.toggle('multi',cvSel.size>1);cvGroupBox();agCtx();
 }
@@ -1999,9 +2009,59 @@ function cvGroupBox(){
   if(its.length<2){if(g)g.remove();return;}
   if(!g){g=document.createElement('div');g.id='cvGroup';g.className='cv-group';g.innerHTML='<span class="cv-group-rsz" title="Drag to scale everything selected"></span><button class="cv-more" title="Delete, download or deselect everything selected"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>';
     $('#cvWorld').appendChild(g);g.querySelector('.cv-group-rsz').addEventListener('pointerdown',cvGroupScale);
-    const mb=g.querySelector('.cv-more');mb.addEventListener('pointerdown',e=>e.stopPropagation());mb.onclick=e=>{e.stopPropagation();cvGroupMenu(mb);};}
+    const mb=g.querySelector('.cv-more');mb.addEventListener('pointerdown',e=>e.stopPropagation());mb.onclick=e=>{e.stopPropagation();cvGroupMenu(mb);};
+    const bar=document.createElement('div');bar.className='pill cv-abar';g.appendChild(bar);
+    for(const ev of ['pointerdown','dblclick'])bar.addEventListener(ev,e=>e.stopPropagation());
+    bar.onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;e.stopPropagation();
+      b.dataset.k==='group'?cvGroupSel(true):b.dataset.k==='ungroup'?cvGroupSel(false):cvAlign(b.dataset.k);};}
+  {const bar=g.querySelector('.cv-abar'),n=cvUnits().length,one=cvOneGroup(),ico=k=>`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${CV_AI[k]}</svg>`;
+    const b=(k,t,min)=>`<button type="button" data-k="${k}" title="${t}"${n<min?' disabled':''}>${ico(k)}</button>`;
+    bar.innerHTML=b('l','Align left',2)+b('c','Align centre, left to right',2)+b('r','Align right',2)+'<i></i>'+b('t','Align top',2)+b('m','Align middle, top to bottom',2)+b('b','Align bottom',2)
+      +'<i></i>'+b('dh','Space evenly, left to right (3 or more)',3)+b('dv','Space evenly, top to bottom (3 or more)',3)
+      +'<i></i>'+(one?`<button type="button" data-k="ungroup" title="Ungroup: these items select one at a time again">${ico('ungroup')}Ungroup</button>`:`<button type="button" data-k="group" title="Group: a click on one of these items selects all of them">${ico('group')}Group</button>`);
+    const top=Math.min(...its.map(i=>i.y))*cvView.s+cvView.y;bar.classList.toggle('below',top<120);}   // no room above (the board's top bar): the bar sits under the selection
   const x0=Math.min(...its.map(i=>i.x)),y0=Math.min(...its.map(i=>i.y)),x1=Math.max(...its.map(i=>i.x+i.w)),y1=Math.max(...its.map(i=>i.y+i.h));
   g.style.cssText=`left:${x0}px;top:${y0}px;width:${x1-x0}px;height:${y1-y0}px`;
+}
+// Align, space evenly, group (Miro). A unit is what moves as one: a group, a frame with what sits inside it, or a single item.
+// Arrows are never units: they follow the cards they join.
+const CV_AI={l:'<path d="M4 3v18"/><rect x="8" y="6" width="12" height="4" rx="1"/><rect x="8" y="14" width="7" height="4" rx="1"/>',
+  c:'<path d="M12 3v18"/><rect x="5" y="6" width="14" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/>',
+  r:'<path d="M20 3v18"/><rect x="4" y="6" width="12" height="4" rx="1"/><rect x="9" y="14" width="7" height="4" rx="1"/>',
+  t:'<path d="M3 4h18"/><rect x="6" y="8" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="7" rx="1"/>',
+  m:'<path d="M3 12h18"/><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/>',
+  b:'<path d="M3 20h18"/><rect x="6" y="4" width="4" height="12" rx="1"/><rect x="14" y="9" width="4" height="7" rx="1"/>',
+  dh:'<path d="M4 3v18M20 3v18"/><rect x="9" y="7" width="6" height="10" rx="1"/>',
+  dv:'<path d="M3 4h18M3 20h18"/><rect x="7" y="9" width="10" height="6" rx="1"/>',
+  group:'<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><rect x="7" y="7" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/>',
+  ungroup:'<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>'};
+function cvUnits(){
+  const key=new Map(),sel=cvBoard.items.filter(i=>cvSel.has(i.id)&&i.type!=='arrow');
+  for(const f of sel)if(f.type==='area'){key.set(f,f.group||f.id);for(const i of cvInside(f))key.set(i,f.group||f.id);}
+  for(const i of sel)if(!key.has(i))key.set(i,i.group||i.id);
+  const by=new Map();key.forEach((k,i)=>{if(!by.has(k))by.set(k,[]);by.get(k).push(i);});
+  return [...by.values()].map(its=>{const x=Math.min(...its.map(i=>i.x)),y=Math.min(...its.map(i=>i.y));
+    return {its,x,y,w:Math.max(...its.map(i=>i.x+i.w))-x,h:Math.max(...its.map(i=>i.y+i.h))-y};});
+}
+function cvAlign(k){
+  const us=cvUnits();if(us.length<2)return;
+  const x0=Math.min(...us.map(u=>u.x)),y0=Math.min(...us.map(u=>u.y)),x1=Math.max(...us.map(u=>u.x+u.w)),y1=Math.max(...us.map(u=>u.y+u.h));
+  const to=(u,x,y)=>{const dx=x-u.x,dy=y-u.y;u.its.forEach(i=>{i.x+=dx;i.y+=dy;});};
+  if(k==='dh'||k==='dv'){if(us.length<3)return;   // the two outer ones stay; the gaps between all of them become equal
+    const h=k==='dh',p=h?'x':'y',d=h?'w':'h';us.sort((a,b)=>a[p]-b[p]);
+    const gap=((h?x1-x0:y1-y0)-us.reduce((n,u)=>n+u[d],0))/(us.length-1);let at=h?x0:y0;
+    for(const u of us){h?to(u,at,u.y):to(u,u.x,at);at+=u[d]+gap;}}
+  else for(const u of us)to(u,k==='l'?x0:k==='r'?x1-u.w:k==='c'?(x0+x1-u.w)/2:u.x,k==='t'?y0:k==='b'?y1-u.h:k==='m'?(y0+y1-u.h)/2:u.y);
+  const keep=[...cvSel];cvRender();cvSelect(keep);cvSave();
+}
+// Group: the selected items get one it.group, and from then on a click on any of them selects all. No groups inside groups:
+// grouping a group with more items makes one bigger group. Ungroup takes it.group off.
+function cvOneGroup(){const its=cvBoard.items.filter(i=>cvSel.has(i.id));return its.length>1&&its[0].group&&its.every(i=>i.group===its[0].group)?its[0].group:null;}
+function cvGroupSel(on){
+  const its=cvWithContents(cvSel);if(on&&its.filter(i=>i.type!=='arrow').length<2)return;
+  const id='g'+Date.now().toString(36)+(cvUidN++);its.forEach(i=>{if(on)i.group=id;else delete i.group;});
+  if(on)cvSelect(its.map(i=>i.id));else cvMarkSel();
+  cvSave();
 }
 function cvGroupScale(e){
   e.stopPropagation();e.preventDefault();
@@ -2058,6 +2118,7 @@ function cvCloneInto(its,dx,dy){
   const ids=new Map(),out=[],stamp=Date.now().toString(36);
   [...its].sort((a,b)=>(a.z||1)-(b.z||1)).forEach(o=>{
     const it=JSON.parse(JSON.stringify(o));ids.set(o.id,it.id='c'+stamp+(cvUidN++));
+    if(it.group){if(!ids.has('g'+it.group))ids.set('g'+it.group,'g'+stamp+(cvUidN++));it.group=ids.get('g'+it.group);}   // a copied group is a group of its own
     delete it.run;delete it.agent;delete it.back;   // a copy is yours: not tied to an agent's task or marked as an agent's work
     it.x+=dx;it.y+=dy;it.z=++cvBoard.maxZ;out.push(it);
   });
@@ -2561,6 +2622,7 @@ const CV_MI={mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11
   open:'<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   doc:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
   del:'<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>'};
+CV_MI.group=CV_AI.group;CV_MI.ungroup=CV_AI.ungroup;
 function cvItemMenu(it,el,btn){
   const m=$('#menu');if(!m.hidden&&m.dataset.item===it.id){menuClose();return;}   // tap ⋯ again: close
   if(!cvSel.has(it.id))cvSelect(it.id);
@@ -2747,11 +2809,14 @@ function cvGroupMenu(btn){
   const ico=k=>`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${CV_MI[k]}</svg>`;
   menuOpen(btn,`${dls.length?`<button data-a="dl">${ico('dl')}Download ${dls.length<its.length?`${dls.length} of ${its.length} items`:`${its.length} items`}</button>`:''}
     ${its.some(i=>i.type!=='arrow')?`<button data-a="front">${ico('front')}Bring to front</button><button data-a="back">${ico('back')}Send to back</button>`:''}
+    ${cvOneGroup()?`<button data-a="ungroup">${ico('ungroup')}Ungroup</button>`:its.filter(i=>i.type!=='arrow').length>1?`<button data-a="group">${ico('group')}Group</button>`:''}
     <button data-a="none">${ico('none')}Deselect</button>
     <button class="danger" data-a="del">${ico('del')}Delete these ${its.length} items</button>`,mm=>{
     mm.classList.add('cv-itemmenu');mm.dataset.item='group';
     const on=(a,f)=>{const b=mm.querySelector(`[data-a="${a}"]`);if(b)b.onclick=e=>{e.stopPropagation();menuClose();f();};};
     on('none',()=>cvSelect(null));
+    on('group',()=>cvGroupSel(true));
+    on('ungroup',()=>cvGroupSel(false));
     on('front',()=>cvOrder(true));
     on('back',()=>cvOrder(false));
     on('del',()=>{if(confirm(`Delete these ${its.length} items? This cannot be undone.`))cvDrop(its.map(i=>i.id));});
@@ -3554,6 +3619,7 @@ async function cvNoteToDoc(it,kind){
       if(cvSel.size){cvSelect(null);return;}
       location.hash='';return;
     }
+    if(!typing&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='g'&&cvSel.size>1){e.preventDefault();cvGroupSel(!e.shiftKey);return;}   // Cmd/Ctrl+G groups, with Shift ungroups (Miro)
     if(!typing&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='a'){e.preventDefault();cvSelect(cvBoard.items.map(i=>i.id));return;}
     // delete the selection with the keyboard (unless typing); more than one asks first, there is no undo
     if(!cvSel.size||typing||(e.key!=='Delete'&&e.key!=='Backspace'))return;
