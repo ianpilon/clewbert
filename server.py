@@ -1721,7 +1721,12 @@ class Handler(BaseHTTPRequestHandler):
                     result['answer'] = NOT_MOVED + " Tell me which card and where it should go, and I'll move it."
 
                 task, mode = result.pop('task', None), result.pop('task_mode', 'team')
-                if task and req.get('board'):   # "have the team / an agent ...": asked first, like any team job
+                # a team offer already waits and this was a question about it ("why did you say that?"): the answer is
+                # the answer and the offer stands. The model handed the same job back as a task, and its spoken
+                # explanation was replaced on screen by a bare "Want me to start a team...?" (2026-11-19)
+                asked_about_offer = bool(waiting_on and PENDING.get(talk_id) is waiting_on and (result.get('answer') or '').strip()
+                                         and (waiting_on.get('action') or {}).get('kind') == 'team')
+                if task and req.get('board') and not asked_about_offer:   # "have the team / an agent ...": asked first, like any team job
                     sel, about = task_items(boards[0], [{'board': boards[0]['id'], 'item': x} for x in picked] or result.get('sources') or [],
                                             read_talk(talk_id)['turns'])
                     pend = propose_team({'task': task + about, 'mode': mode, 'explicit': True, 'n_selected': len(picked)}, boards[0], None,
@@ -1754,6 +1759,10 @@ class Handler(BaseHTTPRequestHandler):
                 result['pending_action'] = {'id': PENDING[talk_id]['id'], 'say': PENDING[talk_id]['say']}
                 if waiting_on and PENDING[talk_id] is waiting_on and result.get('answer') and result.get('route') not in ('team', 'confirm', 'clarify'):
                     result['answer'] = result['answer'].rstrip() + ' The offer still stands: say yes when you want it to start, or no.'
+            spoken = ' '.join(' '.join(getattr(self, '_said', [])).split())
+            if spoken and not ' '.join(str(result.get('answer') or '').split()).startswith(spoken):
+                # sentences already spoken stay on the screen when the answer was changed after them (2026-11-19)
+                result['answer'] = (spoken + ' ' + str(result.get('answer') or '')).strip()
             turn = {'q': question, 'a': result['answer'], 'sources': result['sources'], 'checked': result.get('checked'), 't': now_ms(),
                     'route': result.get('route') or 'boards',
                     **({'did': did} if did else {})}
@@ -2428,7 +2437,7 @@ def stop_jobs(question, req, talk_id, waiting_on):
     return {'answer': text, 'sources': [], 'turn': turn, 'stopped': [r['id'] for r in stopped]}
 
 
-SAY_NO = re.compile(r"^\W*(no|nope|nah|never ?mind|cancel|stop|don't|do not|forget it|leave it|not now)\b", re.I)
+SAY_NO = re.compile(r"^\W*(no|non[- ]?stop|nope|nah|never ?mind|cancel|stop|don't|do not|forget it|leave it|not now)\b", re.I)
 CHANGE_WORDS = re.compile(r"\b(but|actually|instead|rather|only|except|change|different|another|other|new board|in the|into)\b", re.I)
 
 
@@ -2600,8 +2609,19 @@ def propose_team(plan, here_board, here_space, spaces, sel=None):
     a = {'kind': 'team', 'task': task, 'mode': mode, 'sel': list(sel or []), 'intent': plan.get('intent'), 'ask': plan.get('ask')}
     it = plan.get('intent') or {}
     offer = str(plan.get('offer') or '').strip()
+    played = False
+    back = lambda: '%s The team will hand back %s. ' % (it['want'].rstrip('.!?') + '.', re.sub(r'\s*\([^)]*\)', '', it['deliver']).rstrip('.'))
     if plan.get('changed'):   # a change to the set-up the user is about to say yes to: no "bigger job" or "can't" said twice
-        lead = ''
+        lead = 'Okay, changed. ' + back() if it.get('want') and it.get('deliver') else ''
+    elif it.get('want') and it.get('deliver'):
+        # the intent is played back before any team starts, so a wrong reading is corrected by voice first: it was only
+        # written on the lead's card after the start (2026-11-19)
+        played = True
+        lead = 'Before I start, here is what I heard, so you can correct me. ' + back()
+        if it.get('cannot'):
+            lead += "It can't %s. " % (it['cannot'][0].lower() + it['cannot'][1:].rstrip('.'))   # what no team can do is always said
+        if it.get('acts'):
+            lead += 'Each send or post waits for your yes. '
     elif offer:   # the planner's own answer to the user's words: the same template every time read as canned (2026-11-13)
         lead = offer.rstrip('.!?') + '. '
         if it.get('cannot') and not re.search(r"n't\b|\b(cannot|not)\b", offer, re.I):
@@ -2618,11 +2638,11 @@ def propose_team(plan, here_board, here_space, spaces, sel=None):
         a['board'] = here_board['id']
         n = plan.get('n_selected') or 0   # what the user selected (the team also gets the cards stacked with them)
         on = 'the %d selected item%s' % (n, '' if n == 1 else 's') if n else 'it'
-        say = '%sWant me to start %s on %s and put its work on this board?' % (lead, who, on)
+        say = '%s%s start %s on %s and put its work on this board?' % (lead, 'Did I get that right, and should I' if played else 'Want me to', who, on)
     else:
         name = ' '.join(str(plan.get('board_name') or 'Team work').split())[:80]
         a.update(new_board=name)   # a new board for a job always lands in Agent boards (2026-11-05): drag it out to keep it
-        say = '%sWant me to start %s on it, on a new board called "%s" in Agent boards?' % (lead, who, name)
+        say = '%s%s start %s on it, on a new board called "%s" in Agent boards?' % (lead, 'Did I get that right, and should I' if played else 'Want me to', who, name)
     return {'id': secrets.token_hex(4), 'say': say, 'action': a, 't': time.time(), 'raw': dict(plan, kind='team')}
 
 

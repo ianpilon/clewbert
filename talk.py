@@ -1347,7 +1347,8 @@ INTENT_FIELDS = """ "want": "<what the user wants and why, in one or two plain s
              findings with sources, a written plan, a comparison table, the content itself written on the board (a copy,
              a transcript, a file's text, as a card or notes), a Markdown (.md) file on the board, a working demo page on
              the board, drafts for them to send, a draft or post in a connected app (a Substack post, published after
-             their yes), code changes on a branch for them to review. Never promise a demo page
+             their yes), code changes on a branch for them to review. A report, write-up or memo ALWAYS includes
+             'a Markdown (.md) file on the board' (the report as one file they can open and share). Never promise a demo page
              when the user asked for a copy, a file or words: a demo is only for something they will click and try>",
  "cannot": "<the part of the JOB THE USER ASKED FOR that no team can do, or empty (usually empty). Never name things the user did
             not ask for (the user asked to find practices for sale: buying one or contacting sellers is NOT part of it). A team CAN write code for Clewbert,
@@ -1393,13 +1394,21 @@ GATED = re.compile(r"\b(buy|buying|purchase|pay|paying|spend|place an order|orde
                    r"every (?:day|week|hour|morning)|schedule)\b", re.I)
 
 
+REPORT_ASK = re.compile(r"\b(write|get|give|make|create|produce|want|need|draft|prepare|put together)\b.{0,60}\b(reports?|write-?ups?|memos?|white ?papers?)\b", re.I)   # asked to MAKE one, not to read one
+
+
 def intent_of(out, asked=''):
     out = out if isinstance(out, dict) else {}
+    deliver = ' '.join(str(out.get('deliver') or '').split())[:300]
+    # a report is always handed back as a file: two "research report" jobs a day apart, one got "a Markdown (.md) file", the
+    # other "the content itself written on the board", and that team left no file (2026-11-19)
+    if deliver and REPORT_ASK.search(asked) and '.md' not in deliver and 'connected app' not in deliver and 'demo' not in deliver:
+        deliver = re.sub(r'\s+and the content itself written on the board(?: \([^)]*\))?', '', deliver).rstrip('. ') + ' and a Markdown (.md) file on the board'
     cannot = ' '.join(str(out.get('cannot') or '').split())[:300]
     if asked and not (GATED.search(asked) and set(tokens(cannot)) & set(tokens(asked))):
         cannot = ''   # "can't contact sellers or buy a practice" when the user only asked to find practices: the line is only for an act the user asked for
     return {'want': ' '.join(str(out.get('want') or '').split())[:400],
-            'deliver': re.sub(r'\bhis\b', 'your', re.sub(r'\b(him|her|them|the user)\b', 'you', ' '.join(str(out.get('deliver') or '').split())[:300])),   # "published after his yes" was read back to the user (2026-11-13)
+            'deliver': re.sub(r'\bhis\b', 'your', re.sub(r'\b(him|her|them|the user)\b', 'you', deliver)),   # "published after his yes" was read back to the user (2026-11-13)
             'cannot': cannot, 'acts': out.get('acts') is True,
             'avoid': ' '.join(str(out.get('avoid') or '').split()).rstrip('.')[:200]}   # non-goals: what an eager team would do that the user did not ask for (2026-11-07)
 
@@ -1772,7 +1781,7 @@ Reply with JSON only:
 }"""
 
 
-def team_plan(question, history, here, spaces_text, bid=None):
+def team_plan(question, history, here, spaces_text, bid=None, selected_text=''):
     """How to set up a team for this job: the task in their words, a board name, the space it belongs in."""
     # jobs earlier teams finished sit in 'here' (for "what would it take" questions); here they are set apart and marked
     # DONE: the planner once copied a finished job's text, word for word, as the new task (2026-11-07)
@@ -1786,7 +1795,11 @@ def team_plan(question, history, here, spaces_text, bid=None):
         elif h.get('route') == 'clarify':   # the question that asked which he meant: his next message is the answer
             a['note'] = 'This asked which he meant. His next message answers it: the job is his earlier message plus this answer. Do not ask again.'
         msgs += [{'role': 'user', 'content': h['q']}, {'role': 'assistant', 'content': json.dumps(a)}]
-    msgs.append({'role': 'user', 'content': question})
+    if selected_text:   # the planner only knew "1 item selected" and named the card of a job already finished (2026-11-19).
+        # Said with the user's words, last, so it outweighs the cards named in earlier turns
+        said = question + ('\n\n[WHAT THE USER HAS SELECTED ON THE BOARD RIGHT NOW. "The selected object", "this card", "it" mean exactly this; name it '
+                     'from these words in task, want and offer, never a card from an earlier turn or a finished job: %s]' % selected_text)
+    msgs.append({'role': 'user', 'content': said if selected_text else question})
     out = chat(msgs, 1000, timeout=60)   # 700 cut a reply short (2026-11-13); the offer makes it longer
     if not out.get('task'):
         return {'task': question, 'ask': question}
@@ -1976,7 +1989,9 @@ def _answer(question, history, boards, scope, reader, briefs=None, layout=None, 
     if route == 'agent':   # a new kind of teammate, in their words: the server writes its charter and keeps it
         return {'answer': '', 'sources': [], 'checked': None, 'ms': int((time.time() - t0) * 1000), 'route': 'agent', 'agent_build': question}
     if route == 'team':   # a job for a team: how to set it up; the server asks them before starting it
-        plan = team_plan(question, history, here, spaces_text, bid=bid)
+        picked = [i for i in boards[0].get('items') or [] if i['id'] in set(selected)][:8] if len(boards) == 1 and selected else []
+        plan = team_plan(question, history, here, spaces_text, bid=bid, selected_text=' | '.join(
+            '%s: %s' % (k, ' '.join(w.split())[:300] or '(no words)') for k, w in (item_words(i, reader) for i in picked)))
         if plan.get('unsure'):   # his words could mean two different jobs: one question with the choices, then the plan (after idea-to-spec, 2026-11-07)
             q = plan['unsure'].rstrip('?.') + '?'
             return {'answer': q, 'sources': [], 'checked': None, 'ms': int((time.time() - t0) * 1000), 'route': 'clarify', 'options': plan['options']}

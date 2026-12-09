@@ -1828,6 +1828,11 @@ class Runner:
             if r.get('refused'):   # it cannot report work that was just turned down
                 return 'Not finished: something you just did was not done (see the replies above). Fix it first, then finish.'
             it = r.get('intent') or {}
+            if not r.get('parent') and '.md' in str(it.get('deliver') or '') and not r.get('file_check') and not self.job_files(r):
+                r['file_check'] = True   # once. A job promised a .md file and ended with the report only as cards (2026-11-19)
+                return ('Not finished: the user was promised a Markdown (.md) file and this job has put no file on the board. Make it '
+                        'now with add_file: name = a short file name ending in .md, text = the whole report in Markdown, complete, '
+                        'put together from your teammates\' results (nothing cut, no "..."). Then finish again.')
             if not r.get('parent') and it.get('deliver') and not r.get('final_done'):   # Done only when the job checks out
                 v = self.final_check(r, str(a.get('summary') or ''))
                 if not v['pass'] and not r.get('final_retry'):
@@ -2308,6 +2313,16 @@ class Runner:
 
     def moved(self, r):
         return bool(self.grouped(r))
+
+    def job_files(self, r):
+        """The file cards this job (the run and every part under it) put on the board."""
+        ids, todo = {r['id']}, list(r.get('children') or [])
+        while todo:
+            c = todo.pop()
+            if c not in ids:
+                ids.add(c)
+                todo += (self.runs.get(c) or {}).get('children') or []
+        return [i for i in self.board_items(r['board']) if i.get('type') == 'file' and i.get('agent') in ids]
 
     def frame_called(self, items, ref):
         # the board's own frames only: "the 2026 frame" once matched an agent's task frame titled "...the 2026 frame..."
