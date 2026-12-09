@@ -839,9 +839,32 @@
   .mic.on{background:#10b981;border-color:#10b981;color:#fff}
   .home-head .mic{margin-left:auto}
   .home-head .mic+.new,.home-head .mic+.mic{margin-left:0}
-  .vc:not(.right){left:74px;max-width:calc(100vw - 90px)}   /* on a board: right of the tool bar */
-  .vc.right{left:auto;right:16px}
-  .vc{position:fixed;z-index:95;left:16px;top:72px;width:400px;max-width:calc(100vw - 32px);max-height:calc(100vh - 84px);overflow:hidden;background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 40px rgba(16,20,28,.18);padding:14px 16px 12px;display:flex;flex-direction:column;gap:8px}
+  /* the Assistant: a column docked on the right, the full height of the page; the board and the board list sit beside it, never
+     under it (it was a card that opened out of the tool bar and covered the board, until 2026-11-27). Phones: a sheet, see the 760px rules */
+  :root{--vcw:min(400px,38vw)}
+  @media (min-width:761px){
+    body:has(#vc:not([hidden])) .cv,body:has(#vc:not([hidden])) #agv{right:var(--vcw)}
+    body:has(#vc:not([hidden])) #home{margin-right:var(--vcw)}
+    body:has(#vc:not([hidden])) .bp,body:has(#vc:not([hidden])) .org-edit.stg{right:calc(var(--vcw) + 16px)}
+    .vc-thread{max-height:none!important}
+    .vc-state,.vc-level{display:none!important}   /* said in the voice block at the foot instead */
+    .vc-foot{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:14px 14px 12px;background:var(--soft);border:1px solid var(--border);border-radius:12px}
+    .vc-foot[hidden]{display:none}
+    .vc-wave{width:220px;height:48px;display:block}
+    .vc-ftitle{font-size:14px;font-weight:600}
+    .vc-fsub,.vc-foot .vc-heard{font-size:13px;color:var(--muted);min-height:2.9em;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .vc-foot .vc-heard:empty{display:none}
+    .vc-fsub:has(+ .vc-heard:not(:empty)){display:none}
+    .vc-fbtns{display:flex;align-items:center;gap:10px;margin:2px 0}
+    .vc-fbtns .vc-mute,.vc-fbtns .vc-spk,.vc-fbtns .vc-x{width:38px;height:38px;border-radius:50%;border:1px solid var(--border-strong);background:var(--card);color:var(--muted);display:grid;place-items:center;margin:0;padding:0}
+    .vc-fbtns .vc-mute:hover,.vc-fbtns .vc-spk:hover,.vc-fbtns .vc-x:hover{color:var(--ink)}
+    .vc-fbtns .vc-mute.on,.vc-fbtns .vc-spk.on{background:#b91c1c;border-color:#b91c1c;color:#fff}
+    .vc-fbtns .vc-x{font-size:20px}
+    .vc-fbtns .vc-stop{padding:9px 16px;font-size:12.5px}
+    .vc-fbtns .vc-stop[hidden]{display:none!important}
+    .vc-foot .vc-note{font-size:11.5px;color:var(--muted)}
+  }
+  .vc{position:fixed;z-index:95;right:0;top:0;bottom:0;width:var(--vcw);overflow:hidden;background:var(--card);border-left:1px solid var(--border);padding:16px 16px 14px;display:flex;flex-direction:column;gap:8px}
   .vc-head{display:flex;align-items:center;gap:8px;min-width:0}
   .vc-head b{font-size:14px;white-space:nowrap}
   .vc-level{display:inline-block;width:30px;height:5px;border-radius:3px;background:var(--hover);overflow:hidden;margin-left:7px;vertical-align:middle}
@@ -868,10 +891,6 @@
   .vc-thread{flex:1 1 auto;min-height:0;max-height:calc(100vh - 230px);overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:4px}
   .vc-thread:empty{display:none}
   .vc-grab,.vc-last{display:none}
-  .vc.tucked{cursor:pointer}   /* folded while the agent box is open (vcTuck) */
-  .vc.tucked .vc-thread,.vc.tucked .vc-type,.vc.tucked .vc-heard,.vc.tucked .vc-note,.vc.tucked .vc-prog{display:none}
-  .vc.tucked .vc-last{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:6px}
-  .vc.tucked .vc-last:empty{display:none}
   .vc-prog{font-size:12.5px;color:var(--muted)}   /* Clewbert's own voice downloading: one line and a bar, so the card never changes size */
   .vc-prog-row{display:flex;gap:10px;align-items:baseline;margin-bottom:6px}
   .vc-prog-row span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1121,7 +1140,7 @@
     .cv-save.error{white-space:normal;line-height:1.25}
     .cv-views{display:none}
     /* the voice card: a sheet at the bottom with three heights; slim = one line, so the board shows what the voice points at */
-    #vc{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;border-radius:16px 16px 0 0;
+    #vc{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;border:1px solid var(--border);border-radius:16px 16px 0 0;box-shadow:0 12px 40px rgba(16,20,28,.18);
       height:46vh;max-height:none;padding-top:4px;transition:height .18s ease}
     #vc.full{height:calc(100vh - 64px)}
     #vc.slim{height:auto}
@@ -1358,6 +1377,12 @@
   </div>
   <div class="vc-last" id="vcLast"></div>
   <div class="vc-thread" id="vcThread"></div>
+  <div class="vc-foot" id="vcFoot" hidden>   <!-- computers: the voice block at the foot of the docked column (vcLayout moves the buttons, the heard line and the note in) -->
+    <canvas class="vc-wave" id="vcWave" width="440" height="96"></canvas>
+    <div class="vc-ftitle" id="vcFTitle"></div>
+    <div class="vc-fsub" id="vcFSub"></div>
+    <div class="vc-fbtns" id="vcFBtns"></div>
+  </div>
   <div class="vc-heard" id="vcHeard"></div>
   <div class="vc-note" id="vcNote"></div>
   <div class="vc-prog" id="vcProg" hidden><div class="vc-prog-row"><span>Getting Clewbert's voice (one time only)</span><b id="vcProgN"></b></div><i><b id="vcProgBar"></b></i></div>
@@ -2926,12 +2951,11 @@ const CV_PEN_COLORS=['#1f2430','#e5484d','#2563eb','#16a34a','#f59e0b','#9333ea'
 const CV_EMOJIS='👍 👎 👉 👈 👆 👇 🙌 👏 🙏 💪 🤝 ❤️ 🔥 ⭐ ✅ ❌ ❓ 💡 🎯 🚀 📌 📍 🏁 ⚠️ 🔒 💰 📅 ⏰ 🧠 👀 🎉 😀 😂 😍 🤔 😬 😢 😡 💯'.split(' ');   // hands first, together
 // an option panel sits level with its tool's button, or below the voice panel when that is open, never under it
 function cvPlaceFlys(){
-  const st=$('#cvStage').getBoundingClientRect(),vc=$('#vc'),vcBottom=vc.hidden||vc.classList.contains('right')?0:vc.getBoundingClientRect().bottom-st.top+8;
+  const st=$('#cvStage').getBoundingClientRect();
   for(const [fly,tool] of [['#cvNoteFly','note'],['#cvTextFly','text'],['#cvDocFly','doc'],['#cvFrameFly','frame'],['#cvPenFly','pen'],['#cvEmojiFly','emoji']]){
-    const b=$(`#cvTb [data-tool=${tool}]`);$(fly).style.top=Math.max($('#cvTb').offsetTop+b.offsetTop-5,vcBottom)+'px';}
+    const b=$(`#cvTb [data-tool=${tool}]`);$(fly).style.top=($('#cvTb').offsetTop+b.offsetTop-5)+'px';}
   agFlyPlace();
 }
-new ResizeObserver(()=>cvPlaceFlys()).observe($('#vc'));
 // the arrow at the bottom of the tool bar folds it down to the voice button and back; each device remembers its choice
 function cvTbFold(f){
   $('#cvTb').classList.toggle('folded',f);
@@ -3855,6 +3879,9 @@ function vcFiller(q){
 function vcAudio(){if(!VC.ac)VC.ac=new (window.AudioContext||window.webkitAudioContext)();if(VC.ac.state==='suspended')VC.ac.resume();return VC.ac;}
 function vcSetState(s){VC.state=s;const el=$('#vcState'),shown=VC.muted&&(s==='listening'||s==='')&&VC.on?'muted':s;el.textContent=shown;el.className='vc-state '+shown;
   $('#vcStop').hidden=!(s==='speaking'||s==='thinking');
+  $('#vcFTitle').textContent={listening:'Listening',thinking:'Thinking',speaking:'Speaking',muted:'Muted'}[shown]||(VC.on?'Starting':'');
+  $('#vcFSub').textContent={listening:'Go ahead, say what you need.',thinking:'Working on your answer.',speaking:VC.on&&LV.on?'Talk over it to interrupt, or press Stop.':'Press Stop to cut it short.',
+    muted:'The microphone is off. Press the microphone to talk again.'}[shown]||(VC.on?'The microphone is not on yet.':'');
   document.querySelectorAll('.mic,.tbmic').forEach(b=>{b.classList.toggle('on',VC.on);b.classList.toggle('muted',VC.on&&!!VC.muted);});}
 // Mute: nothing from the microphone goes to the ears (the stream stays open, so unmuting is instant); the voice can still talk
 function vcMuteToggle(force){
@@ -3894,7 +3921,7 @@ function vcIgnored(text){const box=$('#vcIgnored');
   box.hidden=false;box.querySelector('button').onclick=()=>{box.hidden=true;vcAsk(text);};
   clearTimeout(VC.ignoredT);VC.ignoredT=setTimeout(()=>{box.hidden=true;},20000);}
 function vcScope(){return cvBoardId||(!HOME.space||HOME.space==='recent'?'all':HOME.space==='unsorted'?'unsorted':'s'+HOME.space);}   // Recent is a view over all boards: the voice sees all of them
-function vcTitle(){$('#vc').classList.toggle('right',!cvBoardId);   // on the list the card sits right, clear of the Spaces nav
+function vcTitle(){   // on the list the card sits right, clear of the Spaces nav
   // one assistant everywhere: where you are is shown, as a hint (it can still look in your other boards, email and calendar)
   $('#vcTitle').textContent='Assistant';
   $('#vcWhere').textContent=cvBoardId?'On '+((cvBoard&&cvBoard.name)||'this board'):!HOME.space?'All spaces':HOME.space==='unsorted'?'Unsorted boards':HOME.space==='recent'?'Recent boards':'In '+spaceName(HOME.space);
@@ -3943,7 +3970,23 @@ function vcVoice(){return $('#vcVoice').value;}
    voice server). The volume is the voice's own, apart from the phone's. Each device remembers both. */
 // spoken replies are on every time the voice opens: a saved "off" made it start silent, which looked broken (2026-11-13)
 VC.speak=true;try{localStorage.removeItem('cc_speak');VC.vol=Math.min(1,Math.max(0,+(localStorage.getItem('cc_vol')??100)/100));}catch(e){VC.vol=1;}
-function vcOut(){const ac=vcAudio();if(!VC.out){VC.out=ac.createGain();VC.out.connect(ac.destination);}VC.out.gain.value=VC.vol;return VC.out;}
+/* Android switches the hardware volume buttons to call volume while the microphone is open. A sound output opened AFTER the
+   microphone plays on call volume too, so the buttons change the voice. On Android the output is therefore a context of its own,
+   rebuilt whenever the microphone has opened or closed since it was made. Everywhere else: the one context, made on the click.
+   Measured on the phone (2026-11-27): this holds only when NO sound output of the page is open at the moment the microphone
+   opens. One context made on the click, before the microphone, kept every later one on media volume. So on Android nothing is
+   opened before the microphone (vcOpen, lvStart) and everything is closed when the voice closes (vcQuiet). */
+const VC_ANDROID=/Android/.test(navigator.userAgent);
+function vcQuiet(){if(!VC_ANDROID)return;   // Android: no sound output left open for the next time the microphone opens
+  for(const c of [VC.out&&VC.out.context,VC.ac])if(c)try{c.close();}catch(e){}
+  VC.out=null;VC.ac=null;}
+function vcMicOpen(){return !!VC.stream&&VC.stream.getAudioTracks().some(t=>t.readyState==='live');}
+function vcOut(){
+  if(!VC_ANDROID){const ac=vcAudio();if(!VC.out){VC.out=ac.createGain();VC.out.connect(ac.destination);}}
+  else{const mic=vcMicOpen();if(VC.out&&VC.outMic!==mic){try{VC.out.context.close();}catch(e){}VC.out=null;}
+    if(!VC.out){const ac=new (window.AudioContext||window.webkitAudioContext)();VC.outMic=mic;VC.out=ac.createGain();VC.out.connect(ac.destination);}
+    if(VC.out.context.state==='suspended')VC.out.context.resume().catch(()=>{});}
+  VC.out.gain.value=VC.vol;return VC.out;}
 function vcSpeakPaint(){const b=$('#vcSpk');b.classList.toggle('on',!VC.speak);
   b.title=VC.speak?'Speak replies is on. Tap to read the answers instead: nothing is spoken':'Speak replies is off: answers show as text only. Tap to hear them again';}
 function vcSpeakToggle(){VC.speak=!VC.speak;
@@ -3963,7 +4006,7 @@ async function vcVoices(){
 // server uses as history, only what was said since then. A board keeps its whole conversation.
 async function vcOpen(){
   if(VC.on){vcClose();return;}
-  VC.on=true;VC.since=Date.now();VC.carry=[];VC.carryNext=null;VC.muted=false;VC.speak=true;vcSpeakPaint();$('#vcMute').classList.remove('on');$('#vc').hidden=false;$('#vc').classList.toggle('tucked',!$('#agFly').hidden);if(vcMobile())vcSheet($('#agFly').hidden?'half':'slim');VC.scope=null;vcTitle();vcNote('');vcAudio();vcSetState('');vcVoices();newsAskPermission();NEWS.first=true;
+  VC.on=true;VC.since=Date.now();VC.carry=[];VC.carryNext=null;VC.muted=false;VC.speak=true;vcSpeakPaint();$('#vcMute').classList.remove('on');$('#vc').hidden=false;if(vcMobile())vcSheet($('#agFly').hidden?'half':'slim');VC.scope=null;vcTitle();vcNote('');if(VC_ANDROID)vcQuiet();else vcAudio();vcSetState('');vcVoices();newsAskPermission();NEWS.first=true;VC.micWait=true;
   if(vcMode()==='browser'){   // Clewbert's own voice: downloaded the first time, from the browser's store after that
     const prog=$('#vcProg');prog.hidden=false;vcNote('');
     VB.progress=b=>{$('#vcProgN').textContent=Math.round(b/1e6)+' / 480 MB';$('#vcProgBar').style.width=Math.min(99,b/480e6*100)+'%';};VB.progress(0);
@@ -3979,8 +4022,8 @@ async function vcOpen(){
         lvEnd();if(VC.ws){try{VC.ws.close();}catch(x){}VC.ws=null;}if(VC.stream){VC.stream.getTracks().forEach(t=>t.stop());VC.stream=null;}
         vcLog('live-fallback',{why:String(e&&e.message||e).slice(0,80)});await vcEars();vcNote('Live voice could not be reached, so this is the regular voice: it cannot hear you while it talks.');}
     }else await vcEars();
-    vcSetState('listening');newsPoll();}
-  catch(e){vcSetState('');vcNote(e&&e.name==='NotAllowedError'?'Microphone blocked. Allow it in the address bar, or type below.':'Listening is not available right now. You can type a question below.');}
+    VC.micWait=false;vcSetState('listening');newsPoll();}
+  catch(e){VC.micWait=false;vcSetState('');vcNote(e&&e.name==='NotAllowedError'?'Microphone blocked. Allow it in the address bar, or type below.':'Listening is not available right now. You can type a question below.');}
 }
 function vcClose(){
   if(GD.on)gdEnd();
@@ -3989,7 +4032,7 @@ function vcClose(){
   if(VC.node){try{VC.node.disconnect();}catch(e){}VC.node=null;}
   if(VC.src){try{VC.src.disconnect();}catch(e){}VC.src=null;}vcLevel(0);
   if(VC.stream){VC.stream.getTracks().forEach(t=>t.stop());VC.stream=null;}
-  $('#vc').hidden=true;vcSetState('');
+  $('#vc').hidden=true;vcSetState('');vcQuiet();
   if(VC.hl.size){VC.hl.clear();if(cvBoard)cvRender();}
 }
 const VC_MIC={audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false}};
@@ -4032,11 +4075,13 @@ const LV_WORKLET=`class LVP extends AudioWorkletProcessor{
   return true;}}
 registerProcessor('lv-player',LVP);`;
 async function lvStart(){
-  const cfg=LV.cfg,ac=vcAudio();
+  const cfg=LV.cfg;
   // level control ON here (the ears want it off): a quiet microphone reached the engine too low to be transcribed (2026-11-11)
   VC.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  if(!LV.mod){const u=URL.createObjectURL(new Blob([LV_WORKLET],{type:'application/javascript'}));await ac.audioWorklet.addModule(u);URL.revokeObjectURL(u);LV.mod=true;}
-  LV.player=new AudioWorkletNode(ac,'lv-player');LV.player.connect(vcOut());
+  const ac=vcAudio();   // after the microphone: see vcOut
+  const out=vcOut(),oac=out.context;   // after the microphone: see vcOut
+  if(LV.mod!==oac){const u=URL.createObjectURL(new Blob([LV_WORKLET],{type:'application/javascript'}));await oac.audioWorklet.addModule(u);URL.revokeObjectURL(u);LV.mod=oac;}
+  LV.player=new AudioWorkletNode(oac,'lv-player');LV.player.connect(out);
   // the microphone is heard from the moment it is granted: what is said while the session starts is kept (8 s at most) and sent
   // once it is ready. "Hey, can you take the selected objects..." arrived as "Objects and turn them into..." (2026-11-13)
   let ws=null,ready=false;const early=[];
@@ -4062,7 +4107,7 @@ async function lvStart(){
   ws.onclose=()=>{if(VC.ws!==ws)return;if(LV.heard.trim()&&!LV.asking&&performance.now()-LV.heardAt<15000)LV.lost={text:LV.heard.trim(),at:Date.now()};VC.ws=null;LV.on=false;if(VC.on)lvRedial();};
   VC.ws=ws;LV.ws=ws;LV.on=true;LV.frameAt=0;LV.lastDid=null;LV.did=null;LV.asking=false;LV.direct=false;LV.heard='';LV.reply='';
   ready=true;for(const m of early)ws.send(m);early.length=0;   // what was said while it started
-  LV.note='Live voice (beta): it hears you while it talks, so you can cut in.'+(LV.gated?' It listens for your voice only.':lvMe()?' Listening for your voice only is not available right now, so it hears everyone.':'');vcNote(LV.note);
+  LV.note=!LV.gated&&lvMe()?'Listening for your voice only is not available right now, so it hears everyone.':'';vcNote(LV.note);   // only what the ⋯ menu does not already say
 }
 function lvMsg(m){
   const t=m.type,now=performance.now();
@@ -4328,7 +4373,7 @@ async function vcCloudHear(parts){
     vcEarsMsg({type:'final',text:String(text||'').trim()});}
   catch(e){if(VC.state==='listening')$('#vcHeard').textContent='';vcNote('That was not heard: '+(e.message||'the speech service did not answer')+'.');}
 }
-function vcLevel(pk){const b=$('#vcLevel b');if(b)b.style.width=Math.min(100,Math.max(0,(Math.log10(pk+1e-6)+3.5)/3.5*100))+'%';}
+function vcLevel(pk){VC.lvl=pk;const b=$('#vcLevel b');if(b)b.style.width=Math.min(100,Math.max(0,(Math.log10(pk+1e-6)+3.5)/3.5*100))+'%';}
 function vcLog(event,info){try{navigator.sendBeacon('api/voicelog',new Blob([JSON.stringify({event,...info})],{type:'application/json'}));}catch(e){}}
 // "stop" and the ways the ears mishear it ("stop" has come back as "Dot?"); only acted on while it is answering
 const VC_STOP=/^(?:(?:ok(?:ay)?|please|hey|no) )?(?:stop(?: it| talking| that| there| please)?|stopped|stops|dot|top|stup|shh+|quiet|enough|that'?s enough|cancel|never ?mind|wait|hold on|pause|halt|shut up)(?: please)?$/;
@@ -4557,6 +4602,24 @@ function vcView(v){
   if(v==='fit')$('#cvFit').click();else if(v==='in')$('#cvZoomIn').click();else if(v==='out')$('#cvZoomOut').click();else if(v==='brief')bpOpen();
 }
 function vcMobile(){return matchMedia('(max-width:760px)').matches;}
+/* Computers: the voice block at the foot of the docked column holds the wave, the state in words, the round buttons and the note.
+   Phones keep them in the sheet's head, so the same buttons are moved, not copied. */
+function vcLayout(){const mob=vcMobile(),foot=$('#vcFoot'),head=$('#vc .vc-head');foot.hidden=mob;
+  if(mob){head.insertBefore($('#vcMute'),$('#vcVoice'));head.insertBefore($('#vcSpk'),$('#vcVoice'));head.insertBefore($('#vcStop'),$('#vcMore'));head.append($('#vcClose'));
+    $('#vc').insertBefore($('#vcHeard'),$('#vcIgnored'));$('#vc').insertBefore($('#vcNote'),$('#vcIgnored'));}
+  else{$('#vcFBtns').append($('#vcMute'),$('#vcSpk'),$('#vcStop'),$('#vcClose'));$('#vcFSub').after($('#vcHeard'));$('#vcFBtns').after($('#vcNote'));}}
+matchMedia('(max-width:760px)').addEventListener('change',vcLayout);
+/* the wave: what the microphone hears, moving right to left; a row of dots when it is muted or silent; a slow swell while the voice thinks or talks */
+(function vcWave(){const c=$('#vcWave'),g=c.getContext('2d'),N=34,h=new Array(N).fill(0);let last=0;
+  const draw=t=>{requestAnimationFrame(draw);if($('#vc').hidden||$('#vcFoot').hidden||t-last<50)return;last=t;
+    const st=VC.muted&&VC.on?'muted':VC.state,W=c.width,H=c.height,css=getComputedStyle(c);
+    let v=0;if(st==='listening')v=Math.min(1,Math.max(0,(Math.log10((VC.lvl||0)+1e-6)+3)/3));
+    h.push(v);h.shift();g.clearRect(0,0,W,H);
+    g.fillStyle=st==='listening'?'#9fd951':st==='muted'||!st?css.getPropertyValue('--muted-2').trim()||'#888':'#4dbbe6';   // listening green, thinking and speaking blue (2026-11-27); muted grey
+    for(let i=0;i<N;i++){const swell=st==='speaking'||st==='thinking'?(.25+.2*Math.sin(t/(st==='thinking'?420:160)+i*.55))*(st==='thinking'?.5:1):0;
+      const a=Math.max(h[i],swell),bh=Math.max(5,a*(H-8)),x=(i+.5)*W/N;
+      g.beginPath();g.roundRect(x-2.5,(H-bh)/2,5,bh,2.5);g.fill();}};
+  requestAnimationFrame(draw);})();
 // phones: the sheet's height. slim = one line (the board shows), half = the last exchange, full = the whole conversation
 function vcSheet(h){const v=$('#vc');v.classList.toggle('slim',h==='slim');v.classList.toggle('full',h==='full');VC.sheet=h;if(h!=='slim')vcThread(true);}
 (function(){
@@ -4636,14 +4699,14 @@ function vcPlayer(sr){
   // the last one has finished leaves a gap (a stutter, mid-word); stats counts those. A phone's path is slower and
   // jumpier than a computer's, so it starts with more sound in hand, and after a late piece it holds back a little
   // more before going on (the user heard garbled speech on the phone, 2026-11-04).
-  const ac=vcAudio();let next=0,carry=null,live=0,ended=false,stopped=false,res;const done=new Promise(r=>res=r),srcs=[];
+  const out=vcOut(),ac=out.context;let next=0,carry=null,live=0,ended=false,stopped=false,res;const done=new Promise(r=>res=r),srcs=[];
   const lead=CV_LIVE.device==='phone'?0.6:0.15,stats={chunks:0,late:0,gap:0,audio:0};
   const check=()=>{if(ended&&live===0&&!stopped){stopped=true;res();}};
   return {stats,
     push(u8){if(stopped)return;let b=u8;if(carry){const m=new Uint8Array(carry.length+u8.length);m.set(carry);m.set(u8,carry.length);b=m;carry=null;}
       const n=b.length>>1;if(b.length&1)carry=b.slice(n*2);if(!n)return;
       const i16=new Int16Array(b.slice(0,n*2).buffer),f=new Float32Array(n);for(let i=0;i<n;i++)f[i]=i16[i]/32768;
-      const buf=ac.createBuffer(1,n,sr);buf.copyToChannel(f,0);const src=ac.createBufferSource();src.buffer=buf;src.connect(vcOut());
+      const buf=ac.createBuffer(1,n,sr);buf.copyToChannel(f,0);const src=ac.createBufferSource();src.buffer=buf;src.connect(out);
       const now=ac.currentTime;let t;
       if(!next)t=now+lead;
       else if(next<now+0.02){stats.late++;stats.gap+=now+0.02-next;t=now+0.02+Math.min(0.3*stats.late,1);}   // late: a gap, then more in hand
@@ -4837,7 +4900,7 @@ function newsDoneLine(r){
 function newsNoIds(t){return String(t||'').replace(/\s*\b[cr](?=[a-z0-9]*\d)[a-z0-9]{9,12}\b/g,'').replace(/\(\s*\)/g,'').replace(/\s{2,}/g,' ');}   // item and run ids sound like gibberish read aloud (2026-11-06)
 function newsTold(ids,questions=[]){if(ids.length||questions.length)api('news/told',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({runs:ids,questions})}).catch(()=>{});}
 function agAnnounce(){
-  if(!VC.on||(VC.state!=='listening'&&VC.state!=='')||!vcVoice()||!VC.speak)return;   // replies off: the phone app's notifications say it instead; ears down: it still speaks
+  if(!VC.on||VC.micWait||(VC.state!=='listening'&&VC.state!=='')||!vcVoice()||!VC.speak)return;   // replies off: the phone app's notifications say it instead; ears down: it still speaks
   const here=r=>!cvBoardId||r.board===cvBoardId;   // on a board the voice speaks only of that board's teams; the board list speaks of all (another board's news landed in a new board's conversation, 2026-11-27)
   const qs=NEWS.waiting.filter(q=>here(q)&&!q.told&&!AG.said.has(q.id+q.question)),ds=NEWS.done.filter(here);   // told: read out before, even before a reload
   const ask=q=>`${q.member?'The '+q.member.name:'The agent'}${newsWhere(q)} is asking: ${q.question}`;
@@ -4860,8 +4923,8 @@ function vcNews(text){   // news the voice speaks up with on its own also shows 
   VC.turns.push({q:'',a:text,t:Date.now(),news:true});vcThread(true);vcSay(text,VC.askSeq,false);
 }
 function vcChime(){   // two soft notes before the voice speaks up on its own
-  try{const ac=vcAudio(),t=ac.currentTime;[660,880].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t0=t+i*.13;o.frequency.value=f;
-    g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(.07,t0+.02);g.gain.exponentialRampToValueAtTime(.0001,t0+.28);o.connect(g);g.connect(vcOut());o.start(t0);o.stop(t0+.3);});}catch(e){}}
+  try{const out=vcOut(),ac=out.context,t=ac.currentTime;[660,880].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t0=t+i*.13;o.frequency.value=f;
+    g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(.07,t0+.02);g.gain.exponentialRampToValueAtTime(.0001,t0+.28);o.connect(g);g.connect(out);o.start(t0);o.stop(t0+.3);});}catch(e){}}
 function newsNotify(){   // only news that arrives while the tab is in the background, each once
   const fresh=[...NEWS.done,...NEWS.waiting].filter(r=>!NEWS.seen.has(r.id+(r.question||r.ended)));
   fresh.forEach(r=>NEWS.seen.add(r.id+(r.question||r.ended)));
@@ -4898,16 +4961,14 @@ function agFlyOpen(follow){if(!cvBoard||!follow||!follow.id)return;newsAskPermis
   agFlyPlace();agCtx();$('#agTask').focus();}
 // beside the top of the tool bar (phones: the voice card is a sheet at the bottom, so only the bar counts)
 function agFlyPlace(){const f=$('#agFly');if(f.hidden)return;
-  const st=$('#cvStage').getBoundingClientRect(),vc=$('#vc'),tb=$('#cvTb'),vcBottom=vc.hidden||vcMobile()||vc.classList.contains('right')?0:vc.getBoundingClientRect().bottom-st.top+8;
-  f.style.top=Math.max(tb.offsetTop,vcBottom)+'px';
+  const st=$('#cvStage').getBoundingClientRect(),tb=$('#cvTb');
+  f.style.top=tb.offsetTop+'px';
   f.style.left=Math.max(8,Math.min(tb.offsetLeft+tb.offsetWidth+8,st.width-8-f.offsetWidth))+'px';}
 function agFlyClose(){if($('#agFly').hidden)return;$('#agFly').hidden=true;vcTuck(false);}
 // the agent box and the voice card share the top left: while the box is open the voice card folds to its title bar
 // (and the latest answer), still listening; a click on the folded card closes the box and brings the conversation back
 function vcTuck(on){const v=$('#vc');if(v.hidden&&on)return;
-  if(vcMobile()){if(on&&!v.hidden){VC.untuck=VC.sheet;vcSheet('slim');}else if(!on&&VC.untuck){vcSheet(VC.untuck);VC.untuck=null;}return;}
-  v.classList.toggle('tucked',on);}
-$('#vc').addEventListener('click',e=>{if($('#vc').classList.contains('tucked')&&!e.target.closest('button,select,input'))agFlyClose();});
+  if(vcMobile()){if(on&&!v.hidden){VC.untuck=VC.sheet;vcSheet('slim');}else if(!on&&VC.untuck){vcSheet(VC.untuck);VC.untuck=null;}}}   // phones only: the docked column is never in the agent box's way
 async function agStart(){
   const task=$('#agTask').value.trim(),f=AG.follow;if(!task||!cvBoard||!f)return;$('#agStart').disabled=true;
     try{await api('runs/'+f.id+'/'+(f.steer?'steer':'follow'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:task})});$('#agTask').value='';agFlyClose();await agPoll();agReveal(f.frame);}
@@ -5578,6 +5639,7 @@ async function widgetHint(opened){   // opened: the app was just started, or com
   let s=null;try{s=await api('setup');}catch(e){}
   if(s){VC.speech=s.speech;if(!s.ready){obPick('xai');$('#ob').hidden=false;$('#obKey').focus();return;}}
   route();
+  vcLayout();
   widgetParams();widgetHint(true);
   newsPoll();
   pushInit();
