@@ -1540,12 +1540,23 @@ class Handler(BaseHTTPRequestHandler):
             if waiting_on and time.time() - waiting_on['t'] > 1800:   # old: forgotten
                 PENDING.pop(talk_id, None)
                 waiting_on = None
-            stopping = stop_jobs(question, req, talk_id, waiting_on)   # "stop the team" stops it: it used to offer a new team (2026-11-14)
-            if stopping:
-                return self.reply(200, stopping)
-            said_back = pending_reply(question) if waiting_on else None
-            m = RULE_Q.match(question) if not waiting_on else None
-            if m:   # "add to my rules: ..." / "from now on every team ...": a standing rule, said once
+
+            def by_stop():   # "stop the team" stops it: it used to offer a new team (2026-11-14)
+                stopping = stop_jobs(question, req, talk_id, waiting_on)
+                if stopping:
+                    self.reply(200, stopping)
+                return bool(stopping)
+
+            def by_yes_no():   # plain yes or no: no model needed
+                said_back = pending_reply(question) if waiting_on else None
+                if said_back:
+                    settle(said_back)
+                return bool(said_back)
+
+            def by_rule():   # "add to my rules: ..." / "from now on every team ...": a standing rule, said once
+                m = RULE_Q.match(question) if not waiting_on else None
+                if not m:
+                    return False
                 rule = (m.group(1) or m.group(2)).strip().rstrip('.') + '.'
                 rule = rule[0].upper() + rule[1:]
                 add_rule(rule)
@@ -1555,7 +1566,8 @@ class Handler(BaseHTTPRequestHandler):
                     conv = read_talk(talk_id)
                     conv['turns'] = (conv['turns'] + [turn])[-500:]
                     write_json(talk_path(talk_id), conv)
-                return self.reply(200, {'answer': text, 'sources': [], 'turn': turn})
+                self.reply(200, {'answer': text, 'sources': [], 'turn': turn})
+                return True
 
             def settle(said_back):   # a yes does it, a no drops it
                 PENDING.pop(talk_id, None)
@@ -1574,8 +1586,9 @@ class Handler(BaseHTTPRequestHandler):
                     conv['turns'] = (conv['turns'] + [turn])[-500:]
                     write_json(talk_path(talk_id), conv)
                 return self.reply(200, {'answer': text, 'sources': [], 'turn': turn, **extra})
-            if said_back:   # plain yes or no: no model needed
-                return settle(said_back)
+            mine = {'stop': by_stop, 'yes_no': by_yes_no, 'rule': by_rule}
+            if any(mine[key]() for key in talk.reflexes('first')):   # answered without the model, in the order of talk.REFLEXES
+                return
             if req.get('board'):
                 try:
                     boards = [read_board(str(req['board']))] if BOARD_ID.match(str(req['board'])) else []
@@ -1618,7 +1631,9 @@ class Handler(BaseHTTPRequestHandler):
                 agent_waits = bool([w for w in RUNNER.news()['waiting'] if w['board'] in {b['id'] for b in boards}])
                 if req.get('board') and not waiting_on:
                     live = [r for r in RUNNER.view(boards[0]['id']) if not r.get('parent') and r['status'] in agents.ACTIVE]
-                    quick = status_answer(question, live) if live else frame_answer(question, boards[0], frames)
+                    mine = {'status': lambda: status_answer(question, live) if live else None,
+                            'frame': lambda: None if live else frame_answer(question, boards[0], frames)}
+                    quick = next((q for q in (mine[key]() for key in talk.reflexes('board')) if q), None)   # in the order of talk.REFLEXES
                     if quick:   # a status question or "show me the frame": answered from the runs themselves, no model (2026-11-07)
                         record_ask(talk_id, question, history, here, '', apps, bool(agent_waits), (waiting_on or {}).get('say', ''), picked,
                                    boards[0]['id'], dict(quick, route='status'))
@@ -2996,6 +3011,20 @@ def builtins_frame():
         ('Skills the teams write', 'Nov 8', ['After a job ends done with no gaps, a writer reads its log and, when it holds a procedure a later team could follow, writes it as a skill file (the Agent Skills format: a folder with a SKILL.md) in the data folder, marked provisional',
             'A Lead whose task fits the description gets the skill in its brief; the job\'s outcome counts for or against it; three hits make it trusted, three misses or 60 quiet days retire it',
             'At most three new skills a day; one written again under other words is skipped. Listed on the Skills tab; any of them can be copied into another agent\'s skills folder as it is']),
+        ('Sending and saving outside the board: once', 'Dec 9', ['Every email sent or drafted, calendar event added, Substack draft or post, and every changing call to a tool server of your own is recorded on its job before it is made',
+            'The same action with the same words is never made twice in one job: the second call gets the first one\'s result',
+            'An action whose answer never came back (a time-out, or the app restarting in the middle of it) is marked unknown: it may or may not have happened',
+            'Before an unknown action is made again, the app is asked whether it is there (Gmail Sent and Drafts, the calendar, a published Substack post). Where the app cannot be asked (a tool server of your own, a new Substack draft), you are asked first',
+            'A job that ends with an unknown action says so in its summary']),
+        ('Notes on what was read', 'Dec 9', ['An agent sees its newest %d tool results whole; an older one is cut to its first %d characters and marked as cut' % (S.KEEP_RESULTS, S.OLD_RESULT_CHARS),
+            'With the switch on (Settings, "Notes on what was read"): before a long reading result (%d characters or more) is cut, the agents model writes notes on it for that agent\'s task, and the notes stand in its place. At most %d notes before one step' % (S.NOTES_MIN, S.NOTES_A_STEP),
+            'Notes that hold a figure the result does not are thrown away, and that result is cut short as before',
+            'Never touched: a selected item the job is about (it stays whole). The agent can always read a thing again in full, and quotes are still checked against what it really read',
+            'Now: ' + ('on' if models.flag('notes') else 'off')]),
+        ('Answered without the model', 'Dec 9', ['Some things you say are answered by the app itself, at once, with no model call. They are tried in this order and the first that fits answers: '
+            + '; '.join('%d %s' % (i + 1, x[2]) for i, x in enumerate(talk.REFLEXES)),
+            'The order is one list in the code (talk.REFLEXES); the Tools page shows each one with when it answers and what it does',
+            'The app never adds to this list by itself: only a code change does']),
         ('Rules are append-only', 'Nov 7', ['The app can add a standing rule to this board and move its cards; it can never rewrite or remove one: such a change is refused and nothing is written',
             'Only you change a rule, on the board. A rewrite would drop a lesson without anyone seeing it go (the warning from Agentic Context Engineering)']),
         ('Not doing', 'Nov 7', ['The intent card names the one or two things an eager team would do that you did not ask for; the Lead and every part carry the same line',
@@ -3452,7 +3481,8 @@ def tools_page():
                 {'name': t['name'], 'what': ' '.join(str(t.get('description') or '').split())[:200], 'who': 'Teammates', 'yes': integrations._mcp_needs_yes(t)} for t in listed]})
         except (OSError, ValueError):
             apps.append({'name': srv['name'], 'on': False, 'note': srv['url'] + ' is not answering right now (off, asleep, or unreachable)', 'tools': []})
-    return {'groups': groups, 'apps': apps}
+    return {'groups': groups, 'apps': apps,   # and what the Assistant answers itself, with no model, in the order it is tried
+            'reflexes': [{'name': n, 'when': when, 'does': does, 'since': since} for _, _, n, when, does, since in talk.REFLEXES]}
 
 
 def agent_library():

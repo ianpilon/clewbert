@@ -554,6 +554,37 @@ Reply with JSON only: {"answer": "<what to say: the first sentence answers their
 # Asked to deselect or to take the outlines off. The orange outlines are the voice's own "these are what I am talking about" marks;
 # the user reads them as a selection. The page clears both (result "clear"); no model is asked. (The model once answered
 # "The orange borders are off them now" when nothing had changed, 2026-11-11.)
+# What is answered WITHOUT the model, in the order it is tried: the first one that answers wins, and the model is asked only
+# when none does. One list, so two of them wanting the same words is seen here and not found by voice. (key, where it runs,
+# name, when, what it does, since). Where: 'first' = before the board is read (server.py, the ask handler), 'board' = once
+# the board and its jobs are known (same handler), 'talk' = just before the search and the model (_answer below).
+# The order of this list IS the order: both handlers walk it (reflexes()). The app never adds to it; only code does.
+REFLEXES = (
+    ('stop', 'first', 'Stop a job', 'In a board, a short "stop the team", "cancel the job" (not a how or why question)',
+     'Stops the newest running job on that board, or all of them when you say all; an offer that was waiting is dropped', 'Nov 14'),
+    ('yes_no', 'first', 'Yes or no to an offer', 'An offer is waiting and you answer with a short plain yes or no',
+     'Yes does what was offered; no drops it. Anything longer goes to the model, which can hear a change', 'Oct 31'),
+    ('rule', 'first', 'Add a standing rule', 'No offer is waiting and you say "add to my rules: ..." or "from now on every team ..."',
+     'The words go on the standing rules board as a new rule', 'Nov 1'),
+    ('status', 'board', 'How a running job is going', 'In a board with a job running and no offer waiting: a status question that does not ask for new work',
+     'Answers from the job\'s own record: who is working, what is done, what it waits for', 'Nov 7'),
+    ('frame', 'board', 'Show me the frame', 'In a board with no job running and no offer waiting: "show me the frame", "open their results"',
+     'Goes to the frame of the job that just finished', 'Nov 7'),
+    ('clear', 'talk', 'Clear the selection', 'In a board, with no agent waiting on you: "deselect", "remove the highlight"',
+     'Nothing is selected or outlined any more', 'Nov 11'),
+    ('edge', 'talk', 'The card furthest one way', 'In a board, with no agent waiting on you: "the rightmost card", "the one at the very top"',
+     'Answers from where the cards sit on the board, and goes there', 'Nov 11'),
+    ('order', 'talk', 'First, last, newest, oldest', 'In a board, with no agent waiting on you: "the first card", "what did I add last"',
+     'First is furthest left and last furthest right; newest and oldest go by when a card was added', 'Nov 13'),
+)
+assert [w for _, w, *_ in REFLEXES] == sorted((w for _, w, *_ in REFLEXES), key=('first', 'board', 'talk').index)   # the list's order is the real order
+
+
+def reflexes(where):
+    """The keys of the no-model answers that run at this place, in the order they are tried."""
+    return [k for k, w, *_ in REFLEXES if w == where]
+
+
 CLEAR_Q = re.compile(r"\b(?:de-?select|un-?select|un-?highlight|clear (?:the |all |all the |my |those |these )?(?:selection|selected|highlights?|highlighting|outlines?|borders?)"
                      r"|(?:remove|turn off|take off|take away|get rid of|drop|lose) (?:the |all |all the |those |these )?(?:selection|highlights?|highlighting|outlines?|(?:orange |blue |yellow )?borders?)"
                      r"|(?:take|turn|get|switch) (?:the |all |all the |those |these )?(?:selection|highlights?|highlighting|outlines?|(?:orange |blue |yellow )?borders?) (?:off|away))\b", re.I)
@@ -1493,6 +1524,26 @@ def surface_check(url, claim, page_text):
     return {'holds': out.get('holds') is not False, 'why': ' '.join(str(out.get('why') or '').split())[:300]}
 
 
+RESULT_NOTES = """An AI teammate on the user's Clewbert board read the text below while working on a task. The text is about to
+leave its view. Write the notes it keeps instead: only what in the text matters for the task. Facts, names, figures,
+dates and addresses exactly as the text has them. Where the exact words matter, copy the sentence word for word in
+quote marks. Add nothing that is not in the text: no opinions, no advice, no guesses. If nothing in it matters for the
+task, say in one line what the text is. At most 200 words.
+Reply with JSON only: {"notes": "<the notes>"}"""
+
+
+def result_notes(task, text):
+    """Notes on a long result that is leaving an agent's view, written for its task. '' when the model gives none, or
+    when the notes hold a figure the text does not (then the result is cut short as before: no notes beat wrong notes)."""
+    out = chat([{'role': 'system', 'content': RESULT_NOTES}, {'role': 'user', 'content': 'THE TASK:\n%s\n\nTHE TEXT:\n%s'
+                % (task[:1500], text[:24000])}], 500, timeout=90, job='agents')
+    notes = str(out.get('notes') or '').strip()[:1600] if isinstance(out, dict) else ''
+    plain = text.replace(',', '')
+    if any(n.replace(',', '').rstrip('.') not in plain for n in re.findall(r'\d[\d,.]*', notes)):
+        return ''
+    return notes
+
+
 TEAM_CONFLICTS = """An AI agent team just finished a job on the user's Clewbert board. You get every teammate's frame. Find the
 places where two teammates say opposite things about the SAME fact (one says a file has a price column, another says
 it has none; two prices for one listing). Not different topics, not one adding detail to another. For each, decide from
@@ -1942,13 +1993,19 @@ def _answer(question, history, boards, scope, reader, briefs=None, layout=None, 
     interrupt_background()
     briefs = briefs or {}
     if len(boards) == 1 and bid and not waiting:   # answered from the board itself, no model
-        if CLEAR_Q.search(question):
-            return {'answer': 'Done. Nothing is selected or outlined now.', 'sources': [], 'checked': True, 'ms': 0, 'route': 'boards', 'clear': True}
-        whole = history and WHERE_Q.search(history[-1]['q']) and re.search(r"\b(?:entire|whole) (?:board|canvas)|\bnot (?:on|in|inside) (?:the|that) frame\b", question, re.I)
-        edge = edge_item(boards[0], history[-1]['q'] if whole else question, reader)   # "not in the frame, on the whole board" after such a question means the same question
-        edge = edge or order_item(boards[0], question, reader)
-        if edge:
-            return edge
+        def by_clear():
+            if CLEAR_Q.search(question):
+                return {'answer': 'Done. Nothing is selected or outlined now.', 'sources': [], 'checked': True, 'ms': 0, 'route': 'boards', 'clear': True}
+
+        def by_edge():
+            whole = history and WHERE_Q.search(history[-1]['q']) and re.search(r"\b(?:entire|whole) (?:board|canvas)|\bnot (?:on|in|inside) (?:the|that) frame\b", question, re.I)
+            return edge_item(boards[0], history[-1]['q'] if whole else question, reader)   # "not in the frame, on the whole board" after such a question means the same question
+
+        mine = {'clear': by_clear, 'edge': by_edge, 'order': lambda: order_item(boards[0], question, reader)}
+        for key in reflexes('talk'):   # in the order of REFLEXES
+            out = mine[key]()
+            if out:
+                return out
     # Banter gets a quick reply: a short model call decides "small talk or boards" while the boards are searched,
     # so a real question loses no time. "Yo, how you doing?" went through the whole search and took 29 s.
     said, found = {}, {}

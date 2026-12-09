@@ -787,6 +787,45 @@ SUBSTACK = {
 }
 
 
+# ---------------- did it already happen? ----------------
+# An outside action whose answer never came back (a time-out, a restart in the middle of the call) is "unknown": it may or
+# may not have happened. Before anything is done a second time, the app itself is asked (the runner's use_app).
+
+MAKES = ('gmail_draft', 'substack_draft')   # these need no yes, but they still create something outside the board
+NOTHING_HAPPENED = re.compile(r'answered 4\d\d|is not connected|did not accept the session|signed this app out|needs a title'
+                              r'|Which draft|will not publish|keeps dropping the connection|not data \(a sign-in page')
+
+
+def happened(name, a):
+    """Does the app show this action as done? Text = yes (what the app shows); '' = looked, it is not there; None = this
+    kind of action cannot be looked up (a tool server of your own, a new Substack draft)."""
+    if name in ('gmail_send', 'gmail_draft'):
+        subject = str(a.get('subject') or '').strip()
+        q = 'in:%s newer_than:2d subject:"%s"' % ('sent' if name == 'gmail_send' else 'draft', subject.replace('"', ' '))
+        ids = _google('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/messages?' + _q(q=q, maxResults=10)).get('messages') or []
+        want = {x.strip().lower() for x in str(a.get('to') or '').split(',') if x.strip()}
+        for m in ids:
+            x = _google('GET', 'https://gmail.googleapis.com/gmail/v1/users/me/messages/%s?format=metadata&metadataHeaders=To'
+                        '&metadataHeaders=Subject&metadataHeaders=Date' % m['id'])
+            to = _header(x, 'To').lower()
+            if _header(x, 'Subject').strip() == subject and all(w in to for w in want):
+                return 'Gmail shows it in %s: to %s, "%s", %s. Message id %s.' % (
+                    'Sent' if name == 'gmail_send' else 'Drafts', a.get('to'), subject, _header(x, 'Date'), m['id'])
+        return ''
+    if name == 'calendar_add_event':
+        title = str(a.get('title') or '').strip()
+        ev = _google('GET', 'https://www.googleapis.com/calendar/v3/calendars/primary/events?' + _q(
+            timeMin=str(a.get('start') or ''), timeMax=str(a.get('end') or ''), singleEvents='true', maxResults=50)).get('items') or []
+        for e in ev:
+            if str(e.get('summary') or '').strip() == title:
+                return 'The calendar shows it: "%s" %s. %s' % (title, (e.get('start') or {}).get('dateTime', ''), e.get('htmlLink', ''))
+        return ''
+    if name == 'substack_publish':
+        d = substack_read(a.get('draft_id'))
+        return 'Substack shows "%s" as published.' % d['title'] if d.get('published') else ''
+    return None
+
+
 # ---------------- MCP: your own tool servers (Streamable HTTP) ----------------
 
 READ_WORDS = re.compile(r'^(get|list|search|find|read|query|fetch|lookup|look_up|describe|view|show|count|check|retrieve|browse|download)(_|-|$|[A-Z])', re.I)

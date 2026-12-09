@@ -48,8 +48,12 @@ RISKY = re.compile(r"\b(send|submit|buy|purchase|pay|checkout|check out|place or
 YES = re.compile(r"^\W*(yes|yeah|yep|ok|okay|sure|go|go ahead|do it|approved?|confirm(ed)?)\b", re.I)
 KEEP_RESULTS = 4          # the newest tool results stay whole; older ones are cut short so a long run fits the context
 OLD_RESULT_CHARS = 400
+NOTES_MIN = 1500          # with the notes switch on: a reading result this long gets notes when it leaves view (shorter ones are cut as before)
+NOTES_A_STEP = 2          # notes written before one step, at most (each is one more model call)
+NOTE_TOOLS = ('read_web_page', 'read_item', 'read_frame', 'read_page_source', 'read_code', 'browser_open', 'browser_look', 'transcribe')
+NOTES_MARK = '[NOTES: this result is no longer shown whole; these are notes on it, written for your task. Make the same call again before quoting or copying from it.]\n'
 CUT_MARK = ' … [CUT: the rest is no longer shown; make the same call again before quoting or copying from it]'
-CUT_PASTED = re.compile(r'older result, cut|\[CUT:')   # a note once held "(older result, cut)" as if it were the text (2026-11-07 mining: 11 jobs)
+CUT_PASTED = re.compile(r'older result, cut|\[CUT:|\[NOTES: this result')   # a note once held "(older result, cut)" as if it were the text (2026-11-07 mining: 11 jobs)
 CONTEXT_WORDS = 3000      # words of selected items given with the task
 ACTIVE = ('queued', 'working', 'waiting', 'team')
 STICKY_MAX = 120   # characters a sticky note holds; more goes on a card
@@ -620,6 +624,9 @@ class Runner:
                     continue
                 self.runs[r['id']] = r
                 r.pop('checking', None)   # from a file saved before 2026-11-13: two Leads sat on "Agents at work" for two days
+                for act in (r.get('acts') or {}).values():   # the server stopped in the middle of an outside action:
+                    if act['state'] == 'started':            # it may or may not have happened (use_app looks before repeating)
+                        act.update(state='unknown', result='the app restarted while this was being done')
                 if r['status'] in ('queued', 'working'):   # cut off by a restart: carry on from the last saved step
                     r['status'] = 'queued'
                     self.q.put(r['id'])
@@ -1287,6 +1294,7 @@ class Runner:
                 r['apps_told'] = sorted(self.apps[r['id']])
                 r['messages'].append({'role': 'user', 'content': integrations.summary(apps)})
             offered = offered + [x[0] for x in apps]
+            self.condense(r)
             msg = self.call(r['messages'], offered, r.get('model'))
             names = {t['function']['name'] for t in offered}
             calls = msg.get('tool_calls') or []
@@ -1484,6 +1492,23 @@ class Runner:
         self.step(r, 'Ran out of steps and wrote down what it found' if wrote else 'Ran out of steps')
         if not wrote:
             self.place_text(r, 'I stopped after %d steps. What is in this frame is what I found so far.' % MAX_STEPS, 'body')
+
+    def condense(self, r):
+        """With the notes switch on: a long reading result about to be cut short gets notes written for this run's task
+        first (one model call, once per result), and the notes stand in its place from then on. The saved run keeps the
+        whole result. A result that was read as the source of the job (keep) is never touched."""
+        if not models.flag('notes'):
+            return
+        tools = [i for i, m in enumerate(r['messages']) if m['role'] == 'tool']
+        called = {c['id']: c['function']['name'] for m in r['messages'] if m['role'] == 'assistant' for c in m.get('tool_calls') or []}
+        todo = [m for m in (r['messages'][i] for i in tools[:-KEEP_RESULTS]) if not m.get('keep') and 'notes' not in m
+                and isinstance(m.get('content'), str) and len(m['content']) >= NOTES_MIN and called.get(m.get('tool_call_id')) in NOTE_TOOLS]
+        for m in todo[-NOTES_A_STEP:]:
+            try:
+                m['notes'] = talk.result_notes(r['task'], m['content'])
+            except (OSError, ValueError, KeyError):
+                m['notes'] = ''   # no notes: this one is cut short, as before
+            r['notes_made'] = r.get('notes_made', 0) + bool(m['notes'])
 
     def call(self, messages, tools, model=None):
         job = 'builders' if model == 'code' else 'agents'
@@ -1849,6 +1874,10 @@ class Runner:
                 dr = r['draft']
                 r['summary'] += ' [On Substack: "%s" is saved as a draft, not published. Cover picture: %s. Pictures inside the post: %d. Its preview and Publish button are on the board.]' % (
                     dr['title'], dr['cover'] or 'none', dr['pictures'])
+            unsure = [x for x in (r.get('acts') or {}).values() if x['state'] == 'unknown'] if not r.get('parent') else []
+            if unsure:   # from the record, whatever the summary claims: an answer that never came back is not a yes and not a no
+                r['summary'] += ' [Not known: %s may or may not have gone through. Look before it is done again.]' % '; '.join(
+                    '%s on %s (%s)' % (x['tool'], x['app'], x['what'][:80]) for x in unsure[:3])
             g = self.grouped(r)
             if g:   # the facts, in code, next to its own words
                 n = sum(int(re.match(r'Grouped (\d+)', x).group(1)) for x in g)
@@ -1930,12 +1959,58 @@ class Runner:
         """A connected app's tool: reading runs; sending, creating, changing or deleting waits for the person's yes."""
         _, name, needs_yes, fn, label = app
         shown = ', '.join('%s=%s' % (k, str(v)[:60]) for k, v in a.items() if k != 'confirm')[:200]
-        if needs_yes and not (a.get('confirm') and r.pop('approved', False)):
+        if not (needs_yes or name in integrations.MAKES):   # reading and searching: nothing outside changes
+            self.step(r, 'Used %s: %s' % (name, shown))
+            return str(fn(a))[:integrations.TOOL_CHARS]
+        # Something outside the board changes: the whole job keeps one record per action (the tool and its exact words), so
+        # the same action is never done twice, and one whose answer never came back is looked up before anything is repeated.
+        top = self.root(r)
+        key = hashlib.sha1(json.dumps([name, {k: v for k, v in a.items() if k != 'confirm'}], sort_keys=True, default=str).encode()).hexdigest()[:12]
+        act = top.setdefault('acts', {}).get(key)
+        if act and act['state'] == 'done':
+            return 'Already done in this job, so not done again: %s' % act['result']
+        unsure = bool(act and act['state'] == 'unknown')
+        found = None
+        if unsure:
+            try:
+                found = integrations.happened(name, a)
+            except (OSError, ValueError, KeyError) as e:
+                return ('Not done: it is unknown whether the earlier %s on %s happened, and %s could not be asked just now (%s). '
+                        'Nothing was done a second time. Try the same call again later.' % (name, label, label, str(e)[:120]))
+            if found:
+                act.update(state='done', result=found[:300])
+                self.save(top)
+                self.step(r, 'Checked %s: the earlier %s did happen. Not done twice' % (label, name))
+                return 'It had already happened, so it was not done again. %s' % found
+        if (needs_yes or (unsure and found is None)) and not (a.get('confirm') and r.pop('approved', False)):
             r['approved'] = False
-            return ('Not done: %s on %s changes something outside the board. Ask the person first with ask_user, saying exactly '
+            return ('Not done: %s on %s changes something outside the board.%s Ask the person first with ask_user, saying exactly '
                     'what will be done (who it goes to, what it says). Only if they say yes, make the same call again with confirm '
-                    'true.' % (name, label))
+                    'true.' % (name, label, '' if not unsure else (
+                        ' An earlier try may or may not have gone through, and %s cannot be asked about it: tell the person that, so '
+                        'they can look before it is done again.' % label) if found is None else (
+                        ' An earlier try did not go through (%s was checked: it is not there).' % label)))
         self.step(r, 'Used %s: %s%s' % (name, shown, ' (you said yes)' if needs_yes else ''))
+        top['acts'][key] = act = {'tool': name, 'app': label, 'what': shown, 'state': 'started', 'at': now_ms(), 'run': r['id']}
+        self.save(top)   # on disk before the call: a restart in the middle of it finds "started" and makes it "unknown"
+        try:
+            out = self.act_app(r, name, fn, a)
+        except OSError as e:
+            nothing = bool(integrations.NOTHING_HAPPENED.search(str(e)))   # the app said no, or was never reached with it
+            act.update(state='failed' if nothing else 'unknown', result=str(e)[:300])
+            self.save(top)
+            if nothing:
+                raise
+            self.step(r, 'Unknown whether %s on %s went through (%s)' % (name, label, str(e)[:80]))
+            return ('Unknown: %s on %s may or may not have happened (%s). Do not say it was done and do not say it failed. '
+                    'Make the same call again: %s first, and it is never done twice.' % (
+                        name, label, str(e)[:160], '%s is asked whether it went through' % label
+                        if name in ('gmail_send', 'gmail_draft', 'calendar_add_event', 'substack_publish') else 'the person is asked'))
+        act.update(state='failed' if out.startswith('That did not work') else 'done', result=out[:300])
+        self.save(top)
+        return out
+
+    def act_app(self, r, name, fn, a):
         if name == 'substack_draft':   # the post's cover picture comes from this board and the cards the job was started on
             a = dict(a, _board=r['board'], _selected=r.get('selected') or [])
             d = integrations.substack_draft(a)
@@ -3380,6 +3455,6 @@ def trimmed(messages):
         if m.get('img') and not m.get('keep') and i not in imgs[-KEEP_IMAGES:]:   # an older screenshot: its words stay, the picture goes
             m = dict(m, content=text_of(m['content']) + ' (an earlier screenshot, no longer shown)')
         elif i in old and not m.get('keep') and isinstance(m.get('content'), str) and len(m['content']) > OLD_RESULT_CHARS:
-            m = dict(m, content=m['content'][:OLD_RESULT_CHARS] + CUT_MARK)
-        out.append({k: v for k, v in m.items() if k not in ('keep', 'img')})   # keep: a read of a selected item stays whole (the source of the job)
+            m = dict(m, content=NOTES_MARK + m['notes'] if m.get('notes') else m['content'][:OLD_RESULT_CHARS] + CUT_MARK)
+        out.append({k: v for k, v in m.items() if k not in ('keep', 'img', 'notes')})   # keep: a read of a selected item stays whole (the source of the job)
     return out
