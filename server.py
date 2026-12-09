@@ -1050,6 +1050,9 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return self.reply(404, {'error': 'no such demo'})
         if len(parts) == 3 and parts[:2] == ['api', 'terms'] and re.match(r'^r[0-9a-f]{12}\.txt$', parts[2]):   # an engineer's terminal: the newest part of what it typed and what came back
+            live = RUNNER.box_log(parts[2][:-4])   # a terminal in the engineer's own computer: read from there
+            if live is not None:
+                return self.reply(200, live.encode(), 'text/plain; charset=utf-8', {'Cache-Control': 'no-cache'})
             try:
                 with open(os.path.join(DATA, 'terms', parts[2][:-4] + '.log'), 'rb') as f:
                     f.seek(max(0, os.fstat(f.fileno()).st_size - 60000))
@@ -1511,7 +1514,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(424, {'error': 'The model did not answer: %s' % e})
         if parts == ['api', 'ask']:
             req = json.loads(self.read_body())
-            question = str(req.get('question') or '').strip()[:500]
+            question = str(req.get('question') or '').strip()[:4000]   # 500 cut two spoken prompts mid-sentence ("...might be interesting is if", 2026-11-19)
             if not question:
                 raise ValueError
             self._said = []   # live voice: sentences sent to be spoken while the answer is still being written (stream: true)
@@ -2426,6 +2429,8 @@ def stop_jobs(question, req, talk_id, waiting_on):
     bid = str(req.get('board') or '')
     if not BOARD_ID.match(bid) or not STOP_JOB.search(question) or re.match(r"\W*(how|why|what|when|where|who|is|does|did)\b", question, re.I):
         return None   # "how do I stop a team?" asks about it
+    if len(question.split()) > 25:
+        return None   # a stop is short. 90 words that changed the offer ("let's scrap that part and just take all the agents in our library...") were answered "Okay, I won't start that team." (2026-11-19)
     live = sorted([r for r in RUNNER.view(bid) if not r.get('parent') and r['status'] in agents.ACTIVE], key=lambda r: r['created'])
     if not live and not waiting_on:
         return None
@@ -2505,8 +2510,14 @@ def frame_answer(question, board, frames):
     if not runs:
         return None
     r = max(runs, key=lambda x: x.get('ended') or x['created'])
-    short = ' '.join(str(r['task']).split()[:12])
-    return {'answer': 'Here is the frame of "%s".' % short, 'show': [{'board': board['id'], 'item': r['frame']}]}
+    kids = [RUNNER.runs[c] for c in r.get('children') or [] if c in RUNNER.runs]
+    made = [str(i.get('label')) for i in RUNNER.job_things(r)]
+    say = "Here is the team's frame, with its answer at the top."   # the job's first 12 words, cut mid-quote, made no sense read out (2026-11-24)
+    if kids:
+        say += ' %d teammate%s worked on it; each has a column.' % (len(kids), '' if len(kids) == 1 else 's')
+    if made:
+        say += ' It put %s on the board: %s.' % ('this file' if len(made) == 1 else 'these files', ', '.join(made[:4]))
+    return {'answer': say, 'show': [{'board': board['id'], 'item': r['frame']}]}
 
 
 def avoid_line(avoid):
@@ -2625,7 +2636,8 @@ def propose_team(plan, here_board, here_space, spaces, sel=None):
     it = plan.get('intent') or {}
     offer = str(plan.get('offer') or '').strip()
     played = False
-    back = lambda: '%s The team will hand back %s. ' % (it['want'].rstrip('.!?') + '.', re.sub(r'\s*\([^)]*\)', '', it['deliver']).rstrip('.'))
+    back = lambda: '%s The team will %shand back %s. ' % (it['want'].rstrip('.!?') + '.', (it['does'].rstrip('.,') + ', and ') if it.get('does') else '',
+                                                          re.sub(r'\s*\([^)]*\)', '', it['deliver']).rstrip('.'))
     if plan.get('changed'):   # a change to the set-up the user is about to say yes to: no "bigger job" or "can't" said twice
         lead = 'Okay, changed. ' + back() if it.get('want') and it.get('deliver') else ''
     elif it.get('want') and it.get('deliver'):
@@ -2926,7 +2938,8 @@ threading.Thread(target=clips_worker, daemon=True).start()
 BRIEFER = briefs.Briefer(DATA, READER, read_board, lambda: [b['id'] for b in sorted(live_boards(), key=lambda b: len(b.get('items') or []))])   # small boards first: they are ready in minutes
 
 rules_board()   # made once, with the rules the user has already given
-RUNNER = agents.Runner(DATA, type('Store', (), {'read_board': staticmethod(read_board), 'edit_board': staticmethod(edit_board)}),
+RUNNER = agents.Runner(DATA, type('Store', (), {'read_board': staticmethod(read_board), 'edit_board': staticmethod(edit_board),
+                                                'keep_file': staticmethod(finish_upload), 'attachment_item': staticmethod(attachment_item)}),   # a file an engineer brings from its computer is kept like a dropped one
                        READER, BRIEFER.load, BRIEFER.touch)
 threading.Thread(target=settle_published_drafts, daemon=True).start()   # waiting "publish?" questions already settled by hand (2026-11-08)
 def builtins_frame():
@@ -3037,10 +3050,41 @@ def builtins_frame():
         ('The engineer\'s terminal', 'Nov 11', ['An engineer can run commands in its branch folder (code_run): python3, git, checks and tests; you watch them in the terminal card in its frame',
             'Shut in by the Mac\'s own sandbox: no network, nothing read outside the branch (not the boards, not keys), nothing written outside it, no signals to other programs, a bare environment, 60 seconds a command',
             'No node or npm, and it cannot start the app; JavaScript syntax is checked with the system\'s JavaScriptCore']),
+        ('The engineer\'s own computer', 'Nov 23', [
+            'On: an engineer gets a computer of its own for each job, a sealed container on another machine (not the one that holds your boards). In it the engineer installs what it needs, downloads, builds, starts an app or a server, and runs long jobs; the terminal stays open between steps',
+            'It can reach: the public internet only. It cannot reach your boards, this machine, your home network or tailnet, or your accounts; it holds no keys or passwords; no folder of the machine it runs on is shared in; nothing outside can connect into it',
+            'What goes in: only what the engineer types or writes, items you selected for the job or files the team made, and a code base you named in the job (any other code base waits for your yes). What is inside can leave over the internet, so that is all that goes in',
+            'What comes out: a file the engineer brings to the board (a card in its frame), or its commits brought back onto the team\'s branch for your review. Nothing is pushed or deployed',
+            'Limits: %d steps for an engineer (other teammates keep theirs); a command waits at most 10 minutes a look and keeps running after that; Stop on the job ends what it is running; the computer sleeps after 6 hours unused and is deleted after 7 days' % S.BOX_STEPS]
+            if S.BOX_URL else ['Off: no machine is set up for it (BOX_URL), so an engineer has only the shut-in terminal above']),
+        ('A second look at a teammate that goes round', 'Nov 27', [
+            'A teammate that has taken 30 steps gets a second pair of eyes, and again every 20 steps after: its task, what is in its frame and its recent steps are read to decide whether it is getting somewhere or going round',
+            'Going round: it is told what to stop and the one next thing to do, and its status pill reads "Working: redirected after going round" with the reason. Still going round at the next look, 10 steps on, or after something it cannot have: it is stopped, writes down what it has, and its work goes to its check',
+            'A command run again with only its numbers changed that prints the same thing counts as a repeat; three such turns in a row stop the teammate',
+            'A click on the pill of a working teammate says which step it is on, out of how many']),
+        ('The Assistant sits on the right', 'Nov 27', [
+            'The Assistant is a column docked on the right edge, the full height of the page: its name and the mute buttons at the top, the conversation in the middle, the text box at the foot. The board, or the board list, gets narrower beside it; nothing sits under it',
+            'The microphone button opens and closes it (on a board: top of the tool bar on the left). Closed, the board has the full width',
+            'At the foot, above the text box, a voice block: a wave that moves with what the microphone hears (a row of dots when muted), the state in words (Listening, Thinking, Speaking, Muted) with a line saying what that means or what it just heard, round buttons for the microphone, spoken replies and close, and Stop while it thinks or talks. The voice and the live voice settings are in the ⋯ menu at the top',
+            'On a phone it is still a sheet at the bottom, with the buttons in its head']),
+        ('The volume buttons change the voice on Android', 'Nov 27', [
+            'On an Android phone or tablet the voice plays through a sound output opened after the microphone, so the volume buttons on the side of the device make it louder or quieter while the microphone is on',
+            'Computers and iPhones are unchanged']),
+        ('The voice on a board speaks only of that board', 'Nov 27', [
+            'With a board open, the voice tells you about teams that finished or are asking something on that board only. News from other boards waits: you hear it when you open that board, or on the board list, which speaks of all boards',
+            'A notification from the browser still comes for any board while the tab is in the background']),
+        ('What a status means, and what is really on the board', 'Nov 24', [
+            'A click on a status pill above a frame says why it reads that way. A part that ran out of steps and waits for its check says so ("Out of steps: waiting for its check"), not "Stopped: didn\'t finish"; a teammate with no part yet says who it is waiting for',
+            'An answer or a check may only name a file that is on the board: the Lead is told which files and pictures each teammate made, a part whose done-when asks for a file fails its check when its frame holds none, and a Lead that names a missing file is sent back once',
+            'A drawing an engineer brings over as an SVG file also shows as a picture beside its file card',
+            'Text inside a code block is code, not a quotation: the quote check leaves it alone',
+            'The playback before a team starts says what the team will do, then what it hands back. A yes that adds or corrects something ("yes, but I also wanted...") changes the plan and is played back again before anything starts',
+            'When the selected card is itself an instruction and you say "figure out my intention" or "do this", the job is that instruction, carried out; no teammate is spent on explaining your own note']),
         ('Picking code work up cold', 'Nov 11', ['An engineer starts with no memory of earlier work, so the app hands it three things with its first code step: the notes the engineer before it left on the branch (TEAM-PROGRESS.md), the last commits, and a smoke test it runs itself (every Python file compiles, every script parses, every JSON file loads)',
             'A broken smoke test is dealt with before anything is built on it',
             'No commit goes through until the engineer has rewritten TEAM-PROGRESS.md: what works and how it was checked, what failed, what is left']),
-        ('What no teammate can do', 'Nov 8', ['Start the app or a server, use node or npm, install anything, hear or speak sound, use a microphone, push or deploy; only an engineer runs commands; an engineer\'s commits land on branch team/<job id> and on no other name',
+        ('What no teammate can do', 'Nov 8', ['Start the app or a server, use node or npm, install anything, hear or speak sound, use a microphone, push or deploy; only an engineer runs commands; an engineer\'s commits land on branch team/<job id> and on no other name'
+            + ('. With its own computer on (the card above), an engineer CAN install things, use node and npm and start an app or a server there' if S.BOX_URL else ''),
             'The designer, the critic and the checker all know this, and a part whose words ask for one of these gets the list added, so a done-when that could never pass is not chased for an hour (2026-11-08: six retries for a shell nobody has)',
             'An engineer or checker whose job names an earlier team\'s branch or commit starts from that commit, so it reads the code it is asked about']),
         ('Settled by hand', 'Nov 8', ['Publishing a Substack draft from the card answers the Lead that asked "publish?", and at start every such question whose draft is already live is answered',
@@ -3465,6 +3509,8 @@ def tools_page():
          'tools': [row(t, 'Teammates') for t in agents.BROWSER_TOOLS]},
         {'name': 'Code', 'on': True, 'note': 'The Engineer, on the team\'s own branch of a code base: read, change, check, commit. Nothing runs, nothing goes live. Other teammates may read the code.',
          'tools': [row(t, 'Engineer') for t in agents.CODE_TOOLS]},
+        {'name': 'The Engineer\'s own computer', 'on': bool(agents.BOX_URL), 'note': 'A sealed computer on another machine, made for each job: the Engineer installs, builds and runs things there, with the public internet and nothing of yours in reach. Files come to the board, commits come back to the team\'s branch.' if agents.BOX_URL else 'No machine is set up for it, so these are off.',
+         'tools': [row(t, 'Engineer') for t in agents.BOX_TOOLS]},
     ]
     s = integrations.load()
     apps = []

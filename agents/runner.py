@@ -10,7 +10,7 @@ A team task goes to the Lead, who hands parts to teammates with assign. Each par
 frame, joined to the Lead's frame by an arrow. The Lead waits (status "team") until every part of that round has
 ended, then reads their results and either hands out a next round or writes the final answer in its own frame.
 """
-import base64, hashlib, http.client, ipaddress, json, os, queue, re, secrets, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, http.client, ipaddress, json, os, queue, re, secrets, shutil, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import integrations, models, openloom, skills, talk
 from . import code, shell, skillfiles, web
 
@@ -45,6 +45,13 @@ BROWSER_TOKEN = os.environ.get('BROWSER_TOKEN') or (open(os.environ['BROWSER_TOK
 # a click or Enter that sends something out into the world waits for the person's yes
 RISKY = re.compile(r"\b(send|submit|buy|purchase|pay|checkout|check out|place order|order now|sign ?up|register|subscribe|"
                    r"publish|post|book now|book|reserve|confirm|delete|donate|unsubscribe|apply now)\b", re.I)
+BOX_URL = os.environ.get('BOX_URL', '').rstrip('/')   # box/service.py (the engineer's own computer: a sealed container on another machine)
+BOX_TOKEN = os.environ.get('BOX_TOKEN') or (open(os.environ['BOX_TOKEN_FILE']).read().strip()
+                                            if os.path.exists(os.environ.get('BOX_TOKEN_FILE', '')) else '')
+LOOK_FROM, LOOK_EVERY, LOOK_AGAIN = 30, 20, 10   # a second look at a teammate's steps: first at 30, then every 20; 10 after it was found stuck
+BOX_STEPS = 250          # an engineer with a computer of its own installs, builds, runs and fixes: far more turns than a part that reads (the step log keeps 300)
+BOX_BACK = 8000          # characters of a command's output the agent gets back (the first third and the last two thirds)
+BOX_FILE = 300 << 20     # bytes of one file brought from the box to the board
 YES = re.compile(r"^\W*(yes|yeah|yep|ok|okay|sure|go|go ahead|do it|approved?|confirm(ed)?)\b", re.I)
 KEEP_RESULTS = 4          # the newest tool results stay whole; older ones are cut short so a long run fits the context
 OLD_RESULT_CHARS = 400
@@ -77,7 +84,8 @@ REARRANGE = re.compile(r"\b(re-?arrang\w*|restructur\w*|re-?organi[sz]\w*|regrou
 BUILDING = re.compile(r"\b(build|make|create|code|implement|fix|rebuild)\w*\b.{0,80}\b(demo|page|prototype|app|site|tool|it)\b", re.I)   # a part that is to build
 BUILD = re.compile(r"\b(demo|prototype|build|make (?:a|me a|an)|page|site|website|app|tool|interface|screen|ui|ux|dashboard|landing)\b", re.I)
 READ_TOOLS = ('read_web_page', 'read_item', 'search_board', 'read_frame', 'web_search', 'read_page_source', 'read_code', 'search_code',
-              'browser_open', 'browser_look', 'browser_click', 'browser_type', 'browser_scroll', 'browser_select', 'browser_back')   # tools whose result is text the agent saw with its own eyes
+              'browser_open', 'browser_look', 'browser_click', 'browser_type', 'browser_scroll', 'browser_select', 'browser_back',
+              'box_run', 'box_read')   # tools whose result is text the agent saw with its own eyes (what its own computer printed counts)
 
 
 def plain(text):
@@ -111,9 +119,13 @@ def read_corpus(r):
     return plain('\n'.join(parts))
 
 
+FILE_NAMED = re.compile(r'(?<![\w/.:-])[\w][\w.-]{1,80}\.(?:md|csv|svg|png|jpe?g|pdf|html?|txt|json|docx|xlsx|zip)\b(?![/\w])', re.I)
+
+
 def missing_quote(text, corpus):
     """The first quoted span in text that is not on any page the run read, or None. A quote with '...' in it is checked
     piece by piece, so a shortened quote passes as long as every piece is real."""
+    text = re.sub(r'```.*?(```|$)', ' ', str(text), flags=re.S)   # a code block is code, not a quotation: a Mermaid label A["..."] was turned away five times (2026-11-24)
     for q in quotes_in(text):
         for piece in re.split(r'\.\.\.|\u2026', q):
             key = plain(piece)
@@ -228,14 +240,26 @@ STARTERS['design-lead'] = {'name': 'Design Lead', 'color': '#7c3aed', 'role':
     'part to the UI Designer from the UX spec. For a review, has both try the demo and list fixes. Then puts their work '
     'together into ONE design brief for whoever builds it: what to build, how it works (every control and state), how it '
     'looks (exact values), and the fixes, in order of importance. Never designs or builds it alone.'}
+BOX_ROLE = ('You have two places to work.\n'
+            '1. The branch folder on the user\'s machine (code_files, code_search, code_read, code_edit, code_write, code_check, code_commit, '
+            'and code_run for a quick check): nothing installs there, it has no network and cannot start the app.\n'
+            '2. YOUR OWN COMPUTER (box_run, box_read, box_stop, box_write): a Linux machine with the internet, made for this job, '
+            'where you are root. Install anything, build, start the app or a server and test it for real, run long jobs. It cannot '
+            'reach the user\'s boards, files, machines or accounts, and holds no keys.\n'
+            'When the change needs something installed or run, copy the code base into your computer (box_get_code), work and commit '
+            'THERE with git, and bring the commits back (box_send_code); never change the same code base in both places. A job with no '
+            'code base (build something new, try a GitHub project, make a file with a real tool) is done wholly in your computer: '
+            'bring what you made to the board with box_file_to_board and say in your frame what it is and how you checked it. '
+            'You have many steps; use them to run and fix until it really works, not to guess. Never say you ran something you did not.\n')
 STARTERS['engineer'] = {'name': 'Engineer', 'color': '#0e7490', 'role':
     'Writes real code in one of the user\'s code bases, on the team\'s branch. Nothing it does is live: the user reviews the branch first.\n'
     'Work in small steps: find the code that matters (code_files, code_search), read it whole (code_read), then change it '
     '(code_edit for a change inside a file, code_write for a new file). Match the code base\'s own style. After changes, '
     'code_check; fix every error it reports. Then code_commit with a message that says what changed and why. Finish only '
     'after a commit with a clean check, and say in your frame what you changed, what you did not get to, and what the user '
-    'should check when the user reviews it. You have a terminal (code_run): run the checks and tests the change needs and say what '
-    'they printed. It has no network, no node and cannot start the app: never say you ran something you did not.\n'
+    'should check when the user reviews it. ' + (BOX_ROLE if BOX_URL else
+    'You have a terminal (code_run): run the checks and tests the change needs and say what '
+    'they printed. It has no network, no node and cannot start the app: never say you ran something you did not.\n') +
     'You start with no memory of earlier work on this branch. Your first code tool hands you the notes the engineer before '
     'you left (TEAM-PROGRESS.md), the last commits and a smoke test: read them before anything else, and if the smoke test is '
     'broken deal with that first. Do ONE piece of verified progress, not everything at once. Before you commit, rewrite '
@@ -365,6 +389,10 @@ How you work:
   findings (writing, ranking, checking) goes in a LATER round, after the findings are back.
 - When their results come back you can hand out a next round (for example the writer working from the researcher's
   findings), or put the final answer together yourself: add_text and add_note in YOUR frame, then finish.
+- To run an experiment among the teammates themselves (the person asks to run, simulate or try something with the
+  agents and see what happens): one round is one turn for everyone. Hand every teammate its turn in the same assign
+  call; in the next round tell each one to read the others' frames from the round before and answer them. Any research
+  the experiment needs is the first round. In the final answer say how many turns were run and what came out of them.
 - For something people will use (a demo, a page, a prototype, a tool) and a team with designers, go design first:
   the design part goes to the Design Lead if you have one (they run the UX and UI Designers and hand back one design
   brief), otherwise UX Designer then UI Designer. Then the Developer builds from the design, then design reviews the
@@ -485,6 +513,43 @@ CODE_TOOLS = [
 ]
 CODE_NAMES = {t['function']['name'] for t in CODE_TOOLS}
 PROGRESS = 'TEAM-PROGRESS.md'   # the notes one engineer leaves the next, on the team's branch
+BOX_TOOLS = [
+    tool('box_run', 'Run one command line (bash) in YOUR OWN COMPUTER: a Linux machine (Ubuntu 24.04, ARM64) made for this job, where '
+         'you are root. It has the internet: install what you need (apt-get install -y, pip install, npm install), download, clone '
+         'public GitHub projects, build, run tests, start an app or a server and try it. It starts with python3, pip, node 18, npm, '
+         'git, curl and the usual build tools. The terminal stays open between calls: the folder you cd into, variables you '
+         'export and programs you leave running are still there on your next call (for a server: end the line with & and '
+         'send what it prints to a file, > server.log 2>&1 &). Work under /work. '
+         'wait = seconds to wait for the command (60 when left out, 600 at most); one that takes longer keeps running and you '
+         'look again with box_read. Nothing can be typed into a running program: use the flags that ask no questions (-y). '
+         'the user watches this terminal in the card in your frame. What this computer cannot do: reach the user\'s boards, files, '
+         'machines or home network (the public internet only), sign in anywhere as the user (it holds no keys or passwords: never ask '
+         'for one to put there), push to GitHub, or deploy. Nothing in it is on the board until you bring it: box_file_to_board '
+         'for a file, box_send_code for commits on one of the user\'s code bases.', {'command': S, 'wait': N}, ['command']),
+    tool('box_read', 'Look at your computer\'s terminal again: what was printed since your last look, and whether the command has '
+         'ended. wait = seconds to wait for it to end (0 when left out, 600 at most). Also shows what a program you left running '
+         'has printed.', {'wait': N}, []),
+    tool('box_stop', 'End the command that is running in your computer\'s terminal (Ctrl-C). If it will not stop, everything '
+         'running in the computer is ended and the terminal starts fresh in the same folder; the files stay.', {}),
+    tool('box_write', 'Write a whole file in your computer (a new file, or one replaced whole): the sure way to put code or '
+         'text there without quoting trouble. path is from the terminal\'s folder, or starts with /.', {'path': S, 'content': S}),
+    tool('box_file_to_board', 'Bring ONE finished file from your computer to the board: it becomes a card in your frame that the user '
+         'can open and download (a PDF, picture, video, sound, zip, spreadsheet, web page, anything). This is how work made in '
+         'your computer is handed over; a file that stays there is lost when the computer is deleted, a week after its last use. '
+         'name = the file name the user sees (the file\'s own name when left out).', {'path': S, 'name': S}, ['path']),
+    tool('box_take_item', 'Copy a file from the board INTO your computer, to work on it there (convert it, cut it, read it with a '
+         'real tool): a file card, PDF, picture, video or recording. Only items the person selected for this job, or files this '
+         'team made. It lands in /work/in/.', {'item_id': S}),
+    tool('box_get_code', 'Copy the team\'s branch of one of the user\'s code bases into your computer, at /work/<code base>, so you can '
+         'install what it needs, run it and test it for real. Change and commit it THERE with git (git add -A && git commit -m '
+         '"what and why"), then bring the commits back with box_send_code. A code base the person did not name in the job needs '
+         'their yes first (ask_user, then this call again with confirm true): a copy in your computer can leave it.',
+         {'repo': R, 'confirm': {'type': 'boolean'}}, ['repo']),
+    tool('box_send_code', 'Bring the commits you made in your computer\'s copy of a code base back onto the team\'s branch on '
+         'the user\'s machine, where the user reviews them. Everything must be committed first, and ' + PROGRESS + ' rewritten for the next '
+         'engineer. Nothing is pushed or deployed.', {'repo': R}),
+]
+BOX_NAMES = {t['function']['name'] for t in BOX_TOOLS}
 # words in a part that ask for what no teammate can do; the part gets CANNOT_NOTE so it says so and does the rest (2026-11-08)
 IMPOSSIBLE = re.compile(r"\b(?:node -e|node --check|npm\b|pip install|run (?:the |its |your |a )?(?:app|server)s?\b|"
                         r"(?:create|make|new|own) (?:a |the )?branch|branch (?:named|called)|named branch|branch [\w-]+-[\w-]+|microphone|\bmic\b|"
@@ -493,6 +558,13 @@ CANNOT_NOTE = ('\nWhat you cannot do here, so do not try it and do not count it 
                'or npm, install anything, hear or speak sound, use a microphone, push or deploy. (An engineer can run checks and tests '
                'with code_run; nobody else can run a command.) Commits land on branch team/<job id>, the only '
                'branch name there is. If this part needs one of those, write ONE note saying so plainly, do the rest, and finish.')
+if BOX_URL:   # with a computer of its own an engineer installs, uses node and npm and runs the app or a server: only these are left
+    CANNOT_NOTE = CANNOT_NOTE.replace('(An engineer can run checks and tests with code_run; nobody else can run a command.)',
+                                      '(Only an engineer can: it has a computer of its own for that.)')
+BOX_IMPOSSIBLE = re.compile(r"\b(?:microphone|mic|hears? (?:it|the|an?) |speaks? (?:back|aloud)|audio comes back|deploy|push(?:es|ed)? to github)\b", re.I)
+BOX_CANNOT_NOTE = ('\nWhat you cannot do, so do not try it and do not count it against yourself: hear or speak sound, use a microphone, '
+                   'push to GitHub, deploy or change anything live, or reach the user\'s own machines and accounts from your computer. '
+                   'If this part needs one of those, write ONE note saying so plainly, do the rest, and finish.')
 CODE_READ = [t for t in CODE_TOOLS if t['function']['name'] in ('code_files', 'code_search', 'code_read')]   # every teammate may read the team's branch
 ASSIGN = tool('assign', 'Hand parts of the task to teammates. Each part becomes their own task frame on the board, next to '
               'yours. You get their results back when every part has ended.',
@@ -714,8 +786,53 @@ class Runner:
                  'demos': ['api/demos/%s.html' % d for d in r.get('demos', {})],
                  'crew': [{k: m.get(k) for k in ('id', 'name', 'color', 'why', 'done_when', 'role')} for m in r['crew']] if r.get('crew') else None,
                  'check': {'pass': bool(r['check'].get('pass')), 'missing': r['check'].get('missing')} if r.get('check') else None,
+                 'label': self.why_now(r)[0], 'why': self.why_now(r)[1],
                  'retry_of': r.get('retry_of'), 'score': (r.get('score') or {}).get('line') if r['status'] in ENDED else None, 'critic': (r.get('critic') or {}).get('line')}
                 for r in sorted(runs, key=lambda r: r['created'])]
+
+    def why_now(self, r):
+        """(a clearer status word or None, the reason for the status in plain words): what a click on a status pill
+        shows. "Stopped: didn't finish" sat on a part for three minutes with no way to learn that nothing was wrong (2026-11-24)."""
+        st, texts = r['status'], [s['text'] for s in r['steps']]
+        last = texts[-1] if texts else ''
+        p = self.runs.get(r.get('parent') or '')
+        mates = [self.runs[c] for c in (p or {}).get('round', []) if c in self.runs and c != r['id']]
+        going = ', '.join((x.get('member') or {}).get('name') or 'a teammate' for x in mates if x['status'] not in ENDED)
+        if st == 'unfinished':
+            how = ('It was going round and was stopped: %s' % r['stuck']['why'] if (r.get('stuck') or {}).get('stopped') else
+                   'It kept repeating one action and was stopped.' if any(t.startswith('Stuck:') for t in texts) else
+                   'It used all its steps%s.' % (' and wrote down what it found' if any('wrote down what it found' in t for t in texts) else '')
+                   if any(t.startswith('Ran out of steps') for t in texts) else 'It stopped before it finished.')
+            if p and p['status'] in ACTIVE and r.get('check') is None:
+                return ('Out of steps: waiting for its check', how + ' Nothing is blocked and nothing is needed from you. Its work is checked '
+                        'against its done-when %s; if it passes, this turns to Passed.' % ('as soon as %s finish%s' % (going, '' if ',' in going else 'es') if going else 'now'))
+            v = r.get('check') or {}
+            return (None, how + (' Its check found this missing: %s' % v['missing'] if v.get('missing') else '') +
+                    ' What it did get done is in its frame.' + ('' if p else ' Follow up to have it carry on from there.'))
+        if st == 'stopped':
+            return (None, 'It was stopped before it finished, by you or by its Lead. Its last step: %s.' % (last or 'none'))
+        if st == 'failed':
+            return (None, 'An error stopped it: %s' % (r.get('error') or last or 'no detail was kept'))
+        if st == 'partial':
+            return (None, 'It finished, but the final check found this missing: %s' % (r.get('gaps') or 'see the Final check card in its frame'))
+        if st == 'waiting':
+            return (None, 'It asked you a question and waits for your answer: %s' % ((r.get('question') or {}).get('text') or ''))
+        if st == 'team':
+            kids = [self.runs[c] for c in r.get('round', []) if c in self.runs and self.runs[c]['status'] not in ENDED]
+            return (None, 'The Lead is waiting for %s. It hands out the next part, or writes the answer, when they finish.'
+                    % (', '.join((x.get('member') or {}).get('name') or 'a teammate' for x in kids) or 'its teammates'))
+        if st in ('queued', 'working'):
+            n = sum(1 for m in r.get('messages', []) if m['role'] == 'assistant') - r.get('msg_base', 0)
+            at = 'step %d of %d' % (n, self.cap(r))
+            if r.get('stuck'):
+                return ('Working: redirected after going round', 'At step %d a second look found it going round: %s It was told: %s '
+                        'It is now at %s. If the next look finds it still going round, it is stopped and its work goes to its check.'
+                        % (r['stuck']['at'], r['stuck']['why'], r['stuck'].get('tell') or 'do something different.', at))
+            return (None, 'Working now, %s. Its last step: %s.' % (at, last) if last else 'Starting.')
+        v = r.get('check') or {}
+        if v.get('pass') and v.get('why'):
+            return (None, 'Done. Its check passed: %s' % v['why'])
+        return (None, 'Done. The final check against what you were promised passed.' if r.get('final_done') and not r.get('gaps') else 'Done.')
 
     def steps(self, rid):
         r = self.runs.get(rid)
@@ -805,7 +922,8 @@ class Runner:
                 prompt += '\n\nRESULTS OF EARLIER ROUNDS:\n' + earlier[-16000:]
             prompt += '\n\nYOUR PART (from the %s): %s' % ((p.get('member') or {}).get('name', 'Lead'), task)
             if done_when:
-                steps = BUILD_STEPS if (member and member.get('id') in STRONG_ROLES) or BUILDING.search(task) else PART_STEPS
+                steps = BOX_STEPS if BOX_URL and member and str(member.get('id', '')).startswith('engineer') else \
+                    BUILD_STEPS if (member and member.get('id') in STRONG_ROLES) or BUILDING.search(task) else PART_STEPS
                 prompt += ('\n\nYOUR PART IS DONE WHEN: %s\nA checker reads your frame against this when you finish. You '
                            'have %d steps: put each result in your frame as soon as you have it.' % (done_when, steps))
         else:
@@ -1089,6 +1207,8 @@ class Runner:
         it = r.get('intent') or {}
         bar = 'The user gets: %s. What the user wants: %s' % (it.get('deliver'), it.get('want') or r['task'])
         words = self.frame_words(r) + '\n' + summary
+        words += '\n\nFILES AND PICTURES THIS JOB PUT ON THE BOARD (counted by the server; nothing else is there, whatever the notes say): %s' % (
+            ', '.join(str(i.get('label') or '') for i in self.job_things(r)) or 'none')
         kids = [self.runs[c] for c in r.get('children', []) if c in self.runs]
         retried = {x.get('retry_of') for x in kids if (x.get('check') or {}).get('pass')}
         gaps = []   # a team once said Done while its own notes said the user's spreadsheet was never read
@@ -1134,10 +1254,15 @@ class Runner:
         """One part, read against its done-when by a checker call; the verdict goes on the board in the part's frame.
         A part that passed is then checked at its surface: the first page it cites is read again and held against the
         words about it, and a demo it built is opened once (a verifier that reads the board's say-so proves nothing, 2026-11-07)."""
+        mine = [str(i.get('label') or '') for i in self.board_items(c['board']) if i.get('agent') == c['id'] and i.get('type') in ('file', 'img', 'media')]
+        facts = '\n\nFILES AND PICTURES IN THIS FRAME (counted by the server; nothing else is there, whatever the notes say): %s' % (', '.join(mine) or 'none')
         try:
-            v = talk.check_part(c['task'], c['done_when'], self.frame_words(c))
+            v = talk.check_part(c['task'], c['done_when'], self.frame_words(c) + facts)
         except (OSError, ValueError, KeyError) as e:
             v = {'pass': False, 'missing': '', 'why': 'The check could not run (%s).' % type(e).__name__, 'error': True}
+        if v['pass'] and not mine and re.search(r'\.(md|csv|html|pdf|svg|png)\b[^.;,]{0,12}\bfile\b|\b(Markdown|CSV|PDF)\b[^.;,]{0,12}\bfile\b', c['done_when'], re.I):
+            v = {'pass': False, 'why': 'The done-when asks for a file and this frame holds no file.',   # a checker passed "a card and a .md file" on a frame with one text note (2026-11-24)
+                 'missing': 'The file the done-when asks for (%s). Make it with add_file, whole.' % c['done_when'][:200]}
         if v['pass']:
             try:
                 v = self.surface_check(c) or v
@@ -1243,9 +1368,12 @@ class Runner:
         v = c.get('check')
         verdict = ('\nCheck against its done-when (%s): %s' % (c.get('done_when'), 'PASSED. ' + v['why'] if v['pass'] else
                    'NOT DONE. Missing: ' + (v['missing'] or v['why']))) if v else ''
-        return '%s (%s), part: %s%s\nSummary: %s\nIn their frame:\n%s' % (
+        made = [str(i.get('label')) for i in self.board_items(c['board']) if i.get('agent') == c['id'] and i.get('type') in ('file', 'img', 'media') and i.get('label')]
+        files = ('\nFiles and pictures in their frame (the only ones; name these, and no others, when you tell the user where things are): %s'
+                 % (', '.join(made) or 'none'))   # the Lead never heard a teammate had put a picture on the board, and named a file nobody made (2026-11-24)
+        return '%s (%s), part: %s%s\nSummary: %s%s\nIn their frame:\n%s' % (
             (c.get('member') or {}).get('name', 'Teammate') + (' - second try, the missing piece only' if c.get('retry_of') else ''),
-            c['status'], c['task'], verdict, c.get('summary') or '(none)', body or '(nothing)')
+            c['status'], c['task'], verdict, c.get('summary') or '(none)', files, body or '(nothing)')
 
     # ---------- the loop ----------
     def work(self):
@@ -1285,7 +1413,7 @@ class Runner:
                 break
             offered = LEAD_TOOLS if r.get('lead') else TOOLS + (BROWSER_TOOLS if BROWSER_URL else [])
             if str((r.get('member') or {}).get('id', '')).startswith('engineer'):
-                offered = offered + CODE_TOOLS   # the team's branch of a code base: read, edit, check, commit, and a shut-in terminal
+                offered = offered + CODE_TOOLS + (BOX_TOOLS if BOX_URL else [])   # the team's branch of a code base: read, edit, check, commit, a shut-in terminal; and a computer of its own
             elif not r.get('lead') and code.repos(os.path.dirname(self.dir)):
                 offered = offered + CODE_READ   # a researcher or checker reads the code (and the engineer's changes) itself
             apps = [] if r.get('lead') else integrations.tools(r['board'])   # connected apps (Settings), unless off on this board
@@ -1354,6 +1482,11 @@ class Runner:
                     r.setdefault('call_at', {})[key] = len(r['messages'])   # where its result will sit: a later repeat may find it cut
                     try:
                         result = self.use(r, name, args if isinstance(args, dict) else {}, c['id'])
+                        if name == 'box_run':   # the same command with only its numbers changed, giving the same output again, is a repeat
+                            same = re.sub(r'\d+', '#', key)   # (an engineer drew one diagram 23 times as -td21, -td22, -td23: 2026-11-27)
+                            if r.setdefault('box_out', {}).get(same) == str(result)[-400:]:
+                                r['loop_turn'] = True
+                            r['box_out'][same] = str(result)[-400:]
                     except Exception as e:   # a tool that breaks (a bad address, a page that will not load) is reported, not fatal
                         result = 'That did not work (%s: %s). Try another way.' % (type(e).__name__, str(e)[:200])
                 if result is not None and isinstance(result, str) and name in READ_TOOLS + BOARD_READS:
@@ -1397,6 +1530,9 @@ class Runner:
                 self.step(r, 'Stuck: kept repeating the same action, so it was stopped')
                 r['status'] = 'unfinished'
                 break
+            if not r.get('lead') and steps_in >= LOOK_FROM and steps_in >= r.get('look_next', 0):
+                if self.second_look(r, steps_in) == 'stop':
+                    break
             if any(c['function']['name'] in WRITES for c in calls):
                 r['quiet'] = 0
             else:   # reading and searching without writing anything down: after a while, say so
@@ -1425,9 +1561,43 @@ class Runner:
         """Steps this run gets: a retry a few, a part that builds more than one that reads, a Lead the most."""
         if r.get('watch_retry'):
             return RETRY_STEPS
+        if BOX_URL and not r.get('lead') and str((r.get('member') or {}).get('id', '')).startswith('engineer'):
+            return BOX_STEPS
         if r.get('parent') and not r.get('lead'):
             return BUILD_STEPS if r.get('model') == 'code' or BUILDING.search(r['task']) else PART_STEPS
         return MAX_STEPS
+
+    def second_look(self, r, n):
+        """A teammate deep into its steps gets a second pair of eyes: still getting somewhere, or going round? Stuck: it is
+        told what to do differently, and the reason shows on its status pill. Stuck again at the next look, or after what
+        cannot be had: stopped, with the reason. (An engineer redrew one diagram for 120 steps under "Working now", 2026-11-27.)"""
+        mine = [str(i.get('label') or '') for i in self.board_items(r['board']) if i.get('agent') == r['id'] and i.get('type') in ('file', 'img', 'media')]
+        said = [' '.join(text_of(m.get('content') or '').split())[:300] for m in r['messages'] if m['role'] == 'assistant' and m.get('content')][-8:]
+        results = [text_of(m.get('content') or '')[-400:] for m in r['messages'] if m['role'] == 'tool'][-4:]
+        try:
+            v = talk.stuck_look(r['task'], r.get('done_when') or (r.get('intent') or {}).get('deliver'), mine,
+                                [x['text'][:200] for x in r['steps'][-40:]], said, results)
+        except (OSError, ValueError, KeyError):
+            r['look_next'] = n + LOOK_EVERY
+            return ''
+        was = r.get('stuck')
+        if v['state'] == 'progress':
+            r.pop('stuck', None)
+            r['look_next'] = n + LOOK_EVERY
+            return ''
+        why = v['why'] or 'It keeps doing the same thing without getting further.'
+        if v['state'] == 'cannot' or was:
+            r['stuck'] = {'why': why, 'at': n, 'stopped': True}
+            self.wrap_up(r)
+            self.step(r, 'Stuck: stopped after a second look. ' + why)
+            r['status'] = 'unfinished'
+            return 'stop'
+        r['stuck'] = {'why': why, 'tell': v['tell'], 'at': n}
+        r['look_next'] = n + LOOK_AGAIN
+        r['messages'].append({'role': 'user', 'content': 'A second look at your last steps found you going round: %s\n%s\nIf what is in your '
+                              'frame already meets the task, write your short result and finish now.' % (why, v['tell'])})
+        self.step(r, 'A second look found it going round: %s Told it: %s' % (why, v['tell'][:200]))
+        return ''
 
     def sees(self, r):
         return sees('builders' if r.get('model') == 'code' else 'agents')
@@ -1824,6 +1994,14 @@ class Runner:
             if name not in {t['function']['name'] for t in CODE_READ} and not str((r.get('member') or {}).get('id', '')).startswith('engineer'):
                 return 'Only the engineer changes code. Read it with code_files, code_search and code_read.'
             return self.use_code(r, name, a)
+        if name in BOX_NAMES:
+            if not BOX_URL or not str((r.get('member') or {}).get('id', '')).startswith('engineer'):
+                return 'Only an engineer has a computer of its own.'
+            return self.use_box(r, name, a)
+        if name == 'finish' and r.get('box_unsent') and not r.get('box_unsent_told'):   # told once: it may only have read the copy
+            r['box_unsent_told'] = True
+            return ('Not finished yet: you copied %s into your computer. If you changed it there, commit and box_send_code first, or '
+                    'the change is lost. If you changed nothing there, finish again.' % ', '.join(r['box_unsent']))
         if name == 'finish' and str((r.get('member') or {}).get('id', '')).startswith('engineer') and r.get('code_repos') \
                 and not r.get('code_clean'):
             return ('Not finished: your changes are not committed with a clean check. Run code_check, fix what it reports, '
@@ -1831,7 +2009,7 @@ class Runner:
         if name == 'assign' and r.get('lead'):
             return self.assign(r, a.get('assignments'), call_id)
         if name == 'finish' and r.get('parent') and BUILDING.search(r['task']) and not r.get('built') and not r.get('lead') \
-                and r.get('nudged_build', 0) < 3 and BROWSER_URL is not None \
+                and r.get('nudged_build', 0) < 3 and BROWSER_URL is not None and not r.get('box') \
                 and (r.get('member') or {}).get('kind') not in ('write', 'distill', 'research', 'check', 'analyze'):   # "build the post from..." is not a demo (2026-11-06: a writer drew the dogs)
             r['nudged_build'] = r.get('nudged_build', 0) + 1
             return 'Not finished: your part is to build a working demo, and none is built yet. Build it with make_demo first.'
@@ -1853,11 +2031,18 @@ class Runner:
             if r.get('refused'):   # it cannot report work that was just turned down
                 return 'Not finished: something you just did was not done (see the replies above). Fix it first, then finish.'
             it = r.get('intent') or {}
-            if not r.get('parent') and '.md' in str(it.get('deliver') or '') and not r.get('file_check') and not self.job_files(r):
+            if not r.get('parent') and '.md' in str(it.get('deliver') or '') and not r.get('file_check') and not any(str(f.get('label') or '').lower().endswith('.md') for f in self.job_files(r)):
                 r['file_check'] = True   # once. A job promised a .md file and ended with the report only as cards (2026-11-19)
                 return ('Not finished: the user was promised a Markdown (.md) file and this job has put no file on the board. Make it '
                         'now with add_file: name = a short file name ending in .md, text = the whole report in Markdown, complete, '
                         'put together from your teammates\' results (nothing cut, no "..."). Then finish again.')
+            gone = [] if r.get('named_check') else self.not_on_board(r, str(a.get('summary') or '') + '\n' + self.frame_words(r))
+            if gone:
+                r['named_check'] = True   # once
+                self.step(r, 'Named a file that is not on the board: %s' % ', '.join(gone)[:120])
+                return ('Not finished: your answer names %s, and no file with that name is on the board. Either make it now with '
+                        'add_file (the whole text, nothing cut), or take the name out of your frame and your summary and say '
+                        'plainly what IS on the board. Then finish again.' % ', '.join('"%s"' % g for g in gone))
             if not r.get('parent') and it.get('deliver') and not r.get('final_done'):   # Done only when the job checks out
                 v = self.final_check(r, str(a.get('summary') or ''))
                 if not v['pass'] and not r.get('final_retry'):
@@ -1944,7 +2129,11 @@ class Runner:
         if avoid:
             about += '\nNot doing (the person did not ask for it): %s.' % avoid
         for p in parts[:8]:   # a team once built from a look-alike card instead of the one the person pointed at (2026-11-07 mining: 4 jobs)
-            limits = CANNOT_NOTE if IMPOSSIBLE.search('%s %s' % (p.get('task', ''), p.get('done_when', ''))) else ''   # six retries chased a shell nobody has (2026-11-08)
+            words = '%s %s' % (p.get('task', ''), p.get('done_when', ''))
+            if BOX_URL and str(team[str(p['teammate']).lower()].get('id', '')).startswith('engineer'):
+                limits = BOX_CANNOT_NOTE if BOX_IMPOSSIBLE.search(words) else ''
+            else:
+                limits = CANNOT_NOTE if IMPOSSIBLE.search(words) else ''   # six retries chased a shell nobody has (2026-11-08)
             c = self.start(r['board'], str(p.get('task', '')) + about + limits, r.get('selected', []), {'x': frame['x'] + frame['w'] + 200 * u, 'y': frame['y'], 'unit': u},
                            member=team[str(p['teammate']).lower()], parent=r['id'], done_when=p.get('done_when'))
             r['children'].append(c['id'])
@@ -2389,6 +2578,17 @@ class Runner:
     def moved(self, r):
         return bool(self.grouped(r))
 
+    def not_on_board(self, r, text):
+        """File names the words say are on the board that no item on the board carries (a Lead's answer named a .md file
+        nobody had made, and both checks passed it, 2026-11-24)."""
+        have = ' '.join(str(i.get('label') or '') for i in self.board_items(r['board']) if i.get('type') in ('file', 'img', 'media')).lower()
+        out = []
+        for m in FILE_NAMED.finditer(str(text or '')):
+            near = text[max(0, m.start() - 160):m.end() + 60].lower()
+            if m.group(0).lower() not in have and m.group(0) not in out and re.search(r'\bfile\b|on the board', near) and not re.search(r'/work/|in its computer|in the box', near):
+                out.append(m.group(0))
+        return out
+
     def job_files(self, r):
         """The file cards this job (the run and every part under it) put on the board."""
         ids, todo = {r['id']}, list(r.get('children') or [])
@@ -2398,6 +2598,11 @@ class Runner:
                 ids.add(c)
                 todo += (self.runs.get(c) or {}).get('children') or []
         return [i for i in self.board_items(r['board']) if i.get('type') == 'file' and i.get('agent') in ids]
+
+    def job_things(self, r):
+        """job_files plus the pictures and videos the job made."""
+        ids = {r['id']} | {c['id'] for c in list(self.runs.values()) if self.root(c)['id'] == r['id']}
+        return [i for i in self.board_items(r['board']) if i.get('type') in ('file', 'img', 'media') and i.get('agent') in ids and i.get('label')]
 
     def frame_called(self, items, ref):
         # the board's own frames only: "the 2026 frame" once matched an agent's task frame titled "...the 2026 frame..."
@@ -2681,6 +2886,10 @@ class Runner:
         k = min(4.0, max(0.05, lead['w'] / built)) if lead and built else 1.0   # a job scaled down by hand: margins scale with it
         pad, top = 150 * u * k, 500 * u * k
         g = {'x': box[0] - pad, 'y': box[1] - top, 'w': box[2] - box[0] + 2 * pad, 'h': box[3] - box[1] + top + pad}
+        if wrap:   # it only grows to hold its work: a frame stretched bigger by hand keeps that size (2026-12-03)
+            x1, y1 = max(g['x'] + g['w'], wrap['x'] + wrap['w']), max(g['y'] + g['h'], wrap['y'] + wrap['h'])
+            g['x'], g['y'] = min(g['x'], wrap['x']), min(g['y'], wrap['y'])
+            g['w'], g['h'] = x1 - g['x'], y1 - g['y']
         recolour = bool(wrap and wrap.get('color') == '#f8fafc')   # the first job frames' grey: sand is the look (2026-11-13); a picked colour stays
         if recolour:
             wrap['color'] = SAND
@@ -2888,6 +3097,281 @@ class Runner:
             return 'That did not work: %s' % e
         return 'There is no tool called %s.' % name
 
+    # ---- the engineer's own computer (box/service.py on another machine): one box per team, kept between follow-ups ----
+    def box(self, r, method, what, body=None, query=None, data=None, timeout=60):
+        """One call to the box service about this team's box. -> its answer, or {'error': why}."""
+        url = '%s/b/%s/%s%s' % (BOX_URL, self.root(r)['id'], what, '?' + urllib.parse.urlencode(query) if query else '')
+        if data is None and method != 'GET':
+            data = json.dumps(body or {}).encode()
+        req = urllib.request.Request(url, data=data, headers={'X-Token': BOX_TOKEN, 'Content-Type': 'application/json'}, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode())
+        except (OSError, ValueError) as e:
+            return {'error': 'your computer could not be reached (%s). Try once more; if it still fails, say so in your frame' % str(e)[:160]}
+
+    def box_cmd(self, r, command, wait=60):
+        """Run a command in the box's terminal and wait up to `wait` seconds for it, looking every 20 seconds so a Stop
+        is seen. -> the service's answer with everything printed in that time."""
+        wait = max(1, min(int(wait or 60), 600))
+        t0 = time.time()
+        out = self.box(r, 'POST', 'run', {'command': command, 'wait': min(wait, 20)})
+        return self.box_follow(r, out, wait - (time.time() - t0))
+
+    def box_follow(self, r, out, wait):
+        text, t0 = out.get('out', ''), time.time()
+        while not out.get('error') and not out.get('done') and time.time() - t0 < wait:
+            if r.get('stop'):   # the person stopped the job: what it was running ends too
+                out = self.box(r, 'POST', 'stop')
+                text += out.get('out', '')
+                break
+            out = self.box(r, 'POST', 'read', {'wait': max(1, min(20, wait - (time.time() - t0)))})
+            text += out.get('out', '')
+        return dict(out, out=text)
+
+    def box_fetch(self, r, path, dest, most):
+        """A file out of the box, into dest on this machine. -> its size, or raises ValueError with the reason."""
+        url = '%s/b/%s/file?%s' % (BOX_URL, self.root(r)['id'], urllib.parse.urlencode({'path': path}))
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={'X-Token': BOX_TOKEN}), timeout=600) as resp:
+                if 'json' in (resp.headers.get('Content-Type') or ''):
+                    raise ValueError(json.loads(resp.read().decode()).get('error') or 'the file could not be read')
+                size = int(resp.headers.get('Content-Length') or 0)
+                if size > most:
+                    raise ValueError('that file is %d MB; at most %d MB can come out in one piece' % (size >> 20, most >> 20))
+                with open(dest, 'wb') as f:
+                    shutil.copyfileobj(resp, f, 1 << 20)
+        except OSError as e:
+            raise ValueError('your computer could not be reached (%s)' % str(e)[:160])
+        if os.path.getsize(dest) != size:
+            raise ValueError('the file changed while it was read; try again when nothing is writing it')
+        return size
+
+    def box_card(self, r):
+        r['box'] = True   # its terminal card shows the box's terminal from now on (server: api/terms)
+        if not r.get('term_item'):
+            u = r['lay']['u']
+            it = self.place(r, {'type': 'term', 'run': r['id'], 'box': 1, 'label': 'its own computer'}, 560 * u, 340 * u, wide=True)
+            r['term_item'] = it and it['id']
+
+    def box_log(self, rid):
+        """The newest part of a run's box terminal for its card, or None when the run has no box. The last copy read is
+        kept here, so the card still shows it after the box is deleted."""
+        r = self.runs.get(rid)
+        if not r or not r.get('box') or not BOX_URL:
+            return None
+        kept = os.path.join(os.path.dirname(self.dir), 'terms', rid + '.box.log')
+        out = self.box(r, 'GET', 'log', query={'tail': 60000}, timeout=4)
+        if out.get('text'):
+            os.makedirs(os.path.dirname(kept), exist_ok=True)
+            with open(kept + '.tmp', 'w') as f:
+                f.write(out['text'])
+            os.replace(kept + '.tmp', kept)
+            return out['text']
+        try:
+            with open(kept) as f:
+                return f.read()
+        except OSError:
+            return ''
+
+    def use_box(self, r, name, a):
+        data = os.path.dirname(self.dir)
+        team = self.root(r)['id']
+        self.box_card(r)
+        if name == 'box_run':
+            command = str(a.get('command') or '').strip()
+            if not command:
+                return 'Give the command to run.'
+            out = self.box_cmd(r, command, a.get('wait') or 60)
+            self.step(r, 'Ran in its computer: %s (%s)' % (' '.join(command.split())[:90], 'did not run' if out.get('error') else
+                                                         'still running' if not out.get('done') else 'exit %s' % out.get('code')))
+            return box_text(out)
+        if name == 'box_read':
+            out = self.box_follow(r, self.box(r, 'POST', 'read', {'wait': 0}), max(0, min(int(a.get('wait') or 0), 600)))
+            self.step(r, 'Looked at its computer\'s terminal (%s)' % ('still running' if not out.get('done') else 'nothing running'))
+            return box_text(out, looked=True)
+        if name == 'box_stop':
+            out = self.box(r, 'POST', 'stop')
+            self.step(r, 'Stopped the command in its computer')
+            return box_text(out)
+        if name == 'box_write':
+            content = str(a.get('content') or '')
+            if len(content.encode()) > 2_000_000:
+                return 'Not written: that is over 2 MB for one file. Download it or build it in the terminal instead.'
+            out = self.box(r, 'PUT', 'file', query={'path': str(a.get('path') or '')}, data=content.encode(), timeout=120)
+            if out.get('error'):
+                return 'Not written: ' + out['error']
+            self.step(r, 'Wrote %s in its computer' % out['path'][:90])
+            return 'Wrote %s (%d bytes).' % (out['path'], out['size'])
+        try:
+            if name == 'box_file_to_board':
+                return self.box_to_board(r, str(a.get('path') or ''), str(a.get('name') or ''))
+            if name == 'box_take_item':
+                return self.box_take(r, str(a.get('item_id') or ''))
+            repo = str(a.get('repo') or '').strip()
+            work = code.workspace(data, repo, team, code.named_base(self.root(r).get('task')))
+            if name == 'box_get_code':
+                return self.box_get_code(r, repo, work, team, data, a.get('confirm'))
+            if name == 'box_send_code':
+                return self.box_send_code(r, repo, work, team)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as e:
+            return 'That did not work: %s' % e
+        return 'There is no tool called %s.' % name
+
+    def box_to_board(self, r, path, name):
+        """A file made in the box becomes a card in the run's frame, kept the way a dropped file is."""
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', '-', ' '.join((name or os.path.basename(path.rstrip('/'))).split())).strip(' .-')[:80] or 'file'
+        uploads = os.path.join(os.path.dirname(self.dir), 'uploads')
+        os.makedirs(uploads, exist_ok=True)
+        part = os.path.join(uploads, 'box-' + secrets.token_hex(8))
+        try:
+            size = self.box_fetch(r, path, part, BOX_FILE)
+            if not size:
+                raise ValueError('that file is empty')
+            with open(part, 'rb') as f:
+                head = f.read(8)
+            u, it, png_made = r['lay']['u'], None, False
+            if size < 40_000_000 and (head[:5] == b'%PDF-' or head[:3] == b'\xff\xd8\xff' or head == b'\x89PNG\r\n\x1a\n'):   # a PDF shows its first page, a picture itself
+                with open(part, 'rb') as f:
+                    item = self.store.attachment_item(name, f.read())
+                if item:
+                    it = self.place(r, item, 440 * u, 440 * u * item.get('ratio', 1.29), wide=True)
+            if it is None and os.path.exists(part):
+                png = svg_picture(part) if name.lower().endswith('.svg') and size < 5_000_000 else None
+                kept = self.store.keep_file(part, name)
+                if kept['kind'] in ('video', 'audio'):
+                    it = self.place(r, {'type': 'media', 'kind': kept['kind'], 'src': kept['src'], 'label': name},
+                                    *((480 * u, 301 * u) if kept['kind'] == 'video' else (320 * u, 96 * u)), wide=True)
+                elif kept['kind'] == 'pdf':
+                    it = self.place(r, {'type': 'img', 'src': kept['src'], 'url': kept['url'], 'label': name}, 440 * u, 568 * u, wide=True)
+                else:
+                    it = self.place(r, {'type': 'file', 'label': name, 'src': kept['src'], 'mime': kept.get('mime'), 'size': kept['size'],
+                                        'preview': kept.get('preview') or ''}, 260 * u, 340 * u)
+                    if it and png:   # the drawing itself, beside its file: an SVG file card is a blank card (2026-11-24)
+                        pic = self.store.attachment_item(re.sub(r'\.svg$', '', name, flags=re.I) + '.png', png)
+                        if pic:
+                            png_made = bool(self.place(r, pic, 520 * u, 520 * u * pic.get('ratio', 1), wide=True))
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+        if not it:
+            return 'Your frame was deleted.'
+        r['built'] = True
+        self.step(r, 'Brought %s to the board from its computer (%s)' % (name, '%.1f MB' % (size / 1e6) if size >= 100_000 else '%d KB' % max(1, size // 1000)))
+        look = (' It is a picture: look at it once with read_item before you finish. That gives only SOME of the words found in the picture, '
+                'never its layout: use it for one thing, to see that the labels are there at all (a converter can drop them). A tall or '
+                'wide picture is fine, the board shows it whole. Do not draw it again for its shape. Bring ONE finished version, not drafts.'
+                if it.get('type') == 'img' or png_made else '')
+        return 'On the board: "%s" is now a card in your frame (item %s) that the user can open and download.%s' % (name, it['id'], look)
+
+    def box_take(self, r, item_id):
+        """A board file into the box: only what the person selected for the job, or what this team made."""
+        it = next((i for i in self.board_items(r['board']) if i.get('id') == item_id), None)
+        if not it:
+            return 'There is no item %s on this board.' % item_id
+        maker = self.runs.get(str(it.get('agent') or ''))
+        if item_id not in (self.root(r).get('selected') or []) + (r.get('selected') or []) and not (maker and self.root(maker)['id'] == self.root(r)['id']):
+            return ('Not copied: only items the person selected for this job, or files this team made, go into your computer '
+                    '(what is in it can leave it). If the job needs this one, ask the person to select it.')
+        src = str((it.get('url') if str(it.get('url') or '').startswith('api/images/') else it.get('src')) or '')
+        m = re.fullmatch(r'api/(files|images)/([0-9a-f]{16,}\.[a-z0-9]{1,10})', src)
+        if not m:
+            return 'Not copied: item %s is not a file (a note or text: read it with read_item and write what you need with box_write).' % item_id
+        path = os.path.join(os.path.dirname(self.dir), m.group(1), m.group(2))
+        if os.path.getsize(path) > 200_000_000:
+            return 'Not copied: that file is %d MB; at most 200 MB goes into your computer in one piece.' % (os.path.getsize(path) >> 20)
+        ext = m.group(2).rsplit('.', 1)[1]
+        name = re.sub(r'[^\w. -]+', '-', str(it.get('label') or '')).strip(' .-')[:80] or m.group(2)
+        if not name.lower().endswith('.' + ext):
+            name += '.' + ext
+        with open(path, 'rb') as f:
+            out = self.box(r, 'PUT', 'file', query={'path': '/work/in/' + name}, data=f.read(), timeout=600)
+        if out.get('error'):
+            return 'Not copied: ' + out['error']
+        self.step(r, 'Copied "%s" from the board into its computer' % name)
+        return 'In your computer: %s (%d bytes).' % (out['path'], out['size'])
+
+    def box_get_code(self, r, repo, work, team, data, confirm):
+        root = self.root(r)
+        flat = lambda t: re.sub(r'[^a-z0-9]', '', str(t).lower())
+        if flat(repo) not in flat('%s %s' % (root.get('ask') or '', root.get('task') or '')) and not (confirm and r.pop('approved', False)):
+            r['approved'] = False
+            return ('Not copied: the job does not name the %s code base, and a copy in your computer can leave it (the computer has '
+                    'the internet). Ask the person first with ask_user, saying which code base and why you need it there. Only if '
+                    'they say yes, make this call again with confirm true.' % repo)
+        start = ''
+        if repo not in r.setdefault('code_started', []):   # the notes the engineer before left, the last commits, the smoke test
+            r['code_started'].append(repo)
+            start = self.code_start(r, repo, work, team, data) + '\n\n'
+        if code.git(work, 'status', '--porcelain').strip():
+            return start + ('Not copied: the branch folder on the user\'s machine has changes that are not committed. code_commit them first, '
+                            'so your computer starts from them.')
+        with tempfile.TemporaryDirectory() as tmp:
+            code.git(work, 'bundle', 'create', os.path.join(tmp, 'b'), code.branch(team), timeout=300)
+            with open(os.path.join(tmp, 'b'), 'rb') as f:
+                out = self.box(r, 'PUT', 'file', query={'path': '/tmp/.cc/%s.bundle' % repo}, data=f.read(), timeout=600)
+        if out.get('error'):
+            return start + 'Not copied: ' + out['error']
+        out = self.box_cmd(r, '( test ! -e /work/%s && git clone -q -b %s /tmp/.cc/%s.bundle /work/%s && git -C /work/%s log --oneline -3 '
+                              '&& echo COPIED ) || echo NOT-COPIED' % (repo, code.branch(team), repo, repo, repo), 120)
+        if 'COPIED\n' not in (out.get('out') or '').replace('NOT-COPIED', ''):
+            return start + ('Not copied: %s' % (out.get('error') or 'there is already a /work/%s in your computer (your copy from before: go on '
+                                                                    'in it), or the clone failed:\n%s' % (repo, (out.get('out') or '')[-600:])))
+        if repo not in r.setdefault('box_unsent', []):
+            r['box_unsent'].append(repo)
+        self.step(r, 'Copied the %s code base into its computer' % repo)
+        return start + ('The %s code base (%s) is in your computer at /work/%s. Install what it needs, run it, change it, and commit there '
+                        'with git. Then box_send_code brings your commits back to the team\'s branch.' % (repo, code.where(work), repo))
+
+    def box_send_code(self, r, repo, work, team):
+        """The box's commits, fast-forwarded onto the team's branch here. Only commits come over (a git bundle), checked as
+        they are read; a branch that no longer continues from the team's is refused, and so are links that point elsewhere."""
+        out = self.box_cmd(r, '( cd /work/%s && test -z "$(git status --porcelain)" && git bundle create /tmp/.cc/%s.out HEAD >/dev/null 2>&1 '
+                              '&& echo BUNDLED ) || ( cd /work/%s 2>/dev/null && git status --short | head -20 || echo NO-COPY )' % (repo, repo, repo), 300)
+        said = out.get('out') or ''
+        if out.get('error'):
+            return 'Not sent: ' + out['error']
+        if 'NO-COPY' in said:
+            return 'Not sent: there is no /work/%s in your computer. box_get_code first.' % repo
+        if 'BUNDLED' not in said:
+            return 'Not sent: your copy has changes that are not committed. Commit them (git add -A && git commit -m "what and why"), then send again:\n' + said[-800:]
+        old = code.git(work, 'rev-parse', 'HEAD').strip()
+        if code.git(work, 'status', '--porcelain').strip():
+            return ('Not sent: the branch folder on the user\'s machine has changes of its own that are not committed (made with code_edit or '
+                    'code_write). Work in one place: code_commit those, then in your computer get them with a fresh box_get_code '
+                    'into an empty folder, or redo them there.')
+        with tempfile.TemporaryDirectory() as tmp:
+            self.box_fetch(r, '/tmp/.cc/%s.out' % repo, os.path.join(tmp, 'b'), BOX_FILE)
+            code.git(work, '-c', 'fetch.fsckObjects=true', 'fetch', '-q', os.path.join(tmp, 'b'), 'HEAD', timeout=300)
+        new = code.git(work, 'rev-parse', 'FETCH_HEAD').strip()
+        if new == old:
+            return 'Nothing to send: the team\'s branch already has your last commit (%s).' % new[:7]
+        try:
+            code.git(work, 'merge-base', '--is-ancestor', old, new)
+        except ValueError:
+            return ('Not sent: your copy no longer continues from the team\'s branch (commit %s is not in its history: a rebase, a reset or '
+                    'a fresh init). Put your changes on top of %s and send again.' % (old[:7], old[:7]))
+        if PROGRESS not in code.git(work, 'diff', '--name-only', old, new).split('\n'):
+            return ('Not sent yet: first update %s at the root of the code base in your computer (at most 60 lines; replace what is stale). '
+                    'Write it so a stranger could pick the work up cold: what works now and how you checked it; what you tried that did '
+                    'not work; what is left, most important first; the next step. Commit, then send again.' % PROGRESS)
+        links = lambda rev: {l.split('\t', 1)[1] for l in code.git(work, 'ls-tree', '-r', rev).split('\n') if l.startswith('120000')}
+        added = links(new) - links(old)
+        if added:
+            return 'Not sent: these are links to other files, which are not taken: %s. Make them real files, commit, send again.' % ', '.join(sorted(added)[:8])
+        code.git(work, 'merge', '-q', '--ff-only', new)
+        ok, report = code.check(work)
+        if repo not in r.setdefault('code_repos', []):
+            r['code_repos'].append(repo)
+        r['code_clean'], r['built'] = ok, True
+        if repo in r.get('box_unsent', []):
+            r['box_unsent'].remove(repo)
+        self.step(r, 'Brought its commits on %s back from its computer (%s, branch %s)' % (repo, new[:7], code.branch(team)))
+        self.code_card(r, repo, work)
+        return ('Your commits are on branch %s of the %s code base on the user\'s machine (now at %s). It is not on GitHub and is not meant to '
+                'be: the user reviews this branch here before anything goes live. Use exactly this branch name when you write about it.%s'
+                % (code.branch(team), repo, new[:7], '' if ok else '\nBut the syntax check found errors: fix them in your computer, commit and send again.\n' + report))
+
     def code_card(self, r, repo, work):
         """The branch, on the board: what it changes (files, lines) and the whole diff as a page, kept up to date."""
         stat, diff = code.summary(work)
@@ -3037,6 +3521,15 @@ class Runner:
             r['team_notes_read'] = notes
             r['skills_read'], r['skills_used'] = skillfiles.pick(os.path.dirname(self.dir), r['task'])   # skills earlier teams wrote, when the job fits (2026-11-08)
             want = talk.team_design(r['task'], r.get('intent'), ((
+                '- engineer: writes and RUNS real code. It has a computer of its own for the job (a Linux machine with the '
+                'internet, where it is root): it can install packages and tools (pip, npm, apt), clone and run a public GitHub '
+                'project, build something new from an empty folder, start an app or a server and test it for real, run long '
+                'jobs, and make real files with real tools (convert a document, cut a video, crunch data); what it makes comes '
+                'back to the board as a file. %sFrom that computer it cannot reach the user\'s boards, machines or accounts, and it '
+                'cannot push or deploy.\n' % (
+                    'It can also change one of these code bases: %s, on the team\'s own branch team/<job id> (the only branch '
+                    'name), which the user reviews before anything goes live; say in "does" which code base. ' % ', '.join(have) if have else ''))
+                if BOX_URL else (
                 '- engineer: writes real code in one of these code bases: %s. It works on its own branch, which the user reviews '
                 'before anything goes live: it can read, search, edit, check syntax and commit on '
                 'branch team/<job id>, the only branch name, and run commands in a shut-in terminal (code_run: python3, git, checks and '
@@ -3221,6 +3714,10 @@ class Runner:
             return (word, cls, ' '.join(detail), frame)
         parts = [self.runs[c] for c in r.get('children', []) if c in self.runs and (self.runs[c].get('member') or {}).get('id') == m['id']]
         if not parts:
+            going = [(self.runs[c].get('member') or {}).get('name') or 'a teammate' for c in r.get('round', []) if c in self.runs and self.runs[c]['status'] not in ENDED]
+            if r['status'] in ACTIVE and going:   # who it is waiting for, said: "Not started yet" told the user nothing (2026-11-24)
+                return ('Waiting for %s' % cut(going[0], 40) if len(going) == 1 else 'Waiting for %d teammates' % len(going), '',
+                        'Not started yet. The Lead hands out the next part when %s finish%s.' % (', '.join(going), 'es' if len(going) == 1 else ''), None)
             return ('Not started yet', '', '', None)
         last, n = parts[-1], len(parts)
         ok = sum(1 for x in parts if (x.get('check') or {}).get('pass'))
@@ -3233,6 +3730,8 @@ class Runner:
             return ('Passed', 'done', tally, last['frame'])
         if v:
             return ('Not done', 'waiting', '%s. Missing: %s' % (tally, cut(v.get('missing') or v.get('why') or '', 110)), last['frame'])
+        if last['status'] == 'unfinished' and r['status'] in ACTIVE:
+            return ('Out of steps: waiting for its check', 'waiting', self.why_now(last)[1], last['frame'])
         return (('Done', 'done', tally, last['frame']) if last['status'] == 'done' else ('Stopped', '', tally, last['frame']))
 
     def crew_card(self, r, m):
@@ -3311,6 +3810,8 @@ class Runner:
         lines = ['Intent']
         if it.get('want'):
             lines.append(it['want'])
+        if it.get('does'):
+            lines.append('The team will: ' + it['does'])
         lines.append('The team will hand back: ' + it['deliver'])
         if it.get('cannot'):
             lines.append('Not something a team can do: %s.' % it['cannot'].rstrip('.'))
@@ -3429,6 +3930,79 @@ def browser_text(page):
     if page.get('error'):
         lines.insert(0, 'Note: ' + page['error'])
     return '\n'.join(lines)
+
+
+def svg_picture(path):
+    """An SVG drawing as PNG bytes, cut to the drawing's own shape (macOS Quick Look draws it); None when it cannot."""
+    if not shutil.which('qlmanage'):
+        return None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, 'd.svg')
+            shutil.copyfile(path, src)
+            subprocess.run(['qlmanage', '-t', '-s', '1600', '-o', tmp, src], capture_output=True, timeout=60)
+            out = src + '.png'
+            if not os.path.exists(out):
+                return None
+            try:   # Quick Look pads to a square and does not centre the drawing: cut the empty margin off by its pixels
+                bmp = os.path.join(tmp, 'd.bmp')
+                subprocess.run(['sips', '-s', 'format', 'bmp', out, '--out', bmp], capture_output=True, timeout=60)
+                with open(bmp, 'rb') as f:
+                    d = f.read()
+                off, bw, bh, bpp = int.from_bytes(d[10:14], 'little'), int.from_bytes(d[18:22], 'little', signed=True), int.from_bytes(d[22:26], 'little', signed=True), int.from_bytes(d[28:30], 'little')
+                n, rowlen = bpp // 8, ((bw * bpp + 31) // 32) * 4
+                rows = [d[off + i * rowlen:off + i * rowlen + bw * n] for i in range(abs(bh))]
+                px = rows[0][:n]
+                blank = re.compile(b'(?:' + re.escape(px) + b')*')
+                kept = [i for i, row in enumerate(rows) if row != px * bw]
+                if n in (3, 4) and kept:
+                    top, bot = max(0, kept[0] - 24), min(len(rows), kept[-1] + 25)
+                    left = min(blank.match(rows[i]).end() // n for i in kept)
+                    back = re.compile(b'(?:' + re.escape(px[::-1]) + b')*')
+                    right = bw - min(back.match(rows[i][::-1]).end() // n for i in kept)
+                    left, right = max(0, left - 24), min(bw, right + 24)
+                    cw, ch = right - left, bot - top
+                    if 0 < cw <= bw and 0 < ch <= len(rows) and (cw < bw or ch < len(rows)):
+                        pad = b'\0' * ((4 - cw * n % 4) % 4)
+                        body = b''.join(rows[i][left * n:right * n] + pad for i in range(top, bot))
+                        head = (b'BM' + (54 + len(body)).to_bytes(4, 'little') + b'\0\0\0\0' + (54).to_bytes(4, 'little') + (40).to_bytes(4, 'little')
+                                + cw.to_bytes(4, 'little') + (ch if bh > 0 else -ch).to_bytes(4, 'little', signed=True) + (1).to_bytes(2, 'little')
+                                + bpp.to_bytes(2, 'little') + b'\0' * 4 + len(body).to_bytes(4, 'little') + (2835).to_bytes(4, 'little') * 2 + b'\0' * 8)
+                        with open(bmp, 'wb') as f:
+                            f.write(head + body)
+                        cut = os.path.join(tmp, 'cut.png')
+                        subprocess.run(['sips', '-s', 'format', 'png', bmp, '--out', cut], capture_output=True, timeout=60)
+                        if os.path.exists(cut) and os.path.getsize(cut) > 200:
+                            out = cut
+            except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+                pass   # the padded square still shows the drawing
+            with open(out, 'rb') as f:
+                return f.read()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def box_text(out, looked=False):
+    """What a command in the box printed, as the agent reads it: the start and the end when it is long, then how it stands."""
+    if out.get('error'):
+        return 'That did not work: ' + out['error']
+    t = out.get('out') or ''
+    if len(t) > BOX_BACK:
+        t = t[:BOX_BACK // 3] + '\n[... %d characters left out ...]\n' % (len(t) - BOX_BACK) + t[-2 * BOX_BACK // 3:]
+    if t and not t.endswith('\n'):
+        t += '\n'
+    where = out.get('cwd') or '/work'
+    if out.get('stopped'):
+        return '%s(%s; folder %s)' % (t, out['stopped'], where)
+    if not out.get('done'):
+        return '%s(still running after %d s: box_read to look again, with wait to give it time; box_stop to end it)' % (t, out.get('secs') or 0)
+    if looked:
+        return '%s(no command is running%s; folder %s)' % (t or '(nothing new was printed)\n', '' if out.get('code') is None else
+                                                          '; the last one ended with exit %s' % out['code'], where)
+    if out.get('code') is None:
+        return ('%s(the terminal ended, by an exit or because the computer was restarted. Your next command gets a fresh one in %s: '
+                'the files are there, exported variables and programs left running are gone)' % (t, where))
+    return '%s(exit %d, %.1f s, folder %s)' % (t, out['code'], out.get('secs') or 0, where)
 
 
 def cut(t, n):

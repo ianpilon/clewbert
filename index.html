@@ -612,6 +612,8 @@
   .cv-area.run.small .fstatus{max-width:50%}
   .cv-area.tiny .ftitle{max-width:100%}
   .fstatus .st{display:inline-flex;align-items:center;gap:.4em;padding:.15em .55em;border-radius:1em;font-weight:600;background:var(--hover);color:var(--muted)}
+  .fstatus .st.why{cursor:pointer}
+  .fstatus .fwhy{position:absolute;right:0;top:100%;margin-top:.35em;z-index:5;width:34em;max-width:90vw;white-space:normal;text-align:left;padding:.6em .8em;border:1px solid var(--border-strong);border-radius:.7em;background:var(--card);color:var(--ink);box-shadow:0 2px 10px rgba(16,20,28,.12);font-weight:400;line-height:1.4;cursor:pointer}
   .fstatus .st::before{content:'';width:.55em;height:.55em;border-radius:50%;background:currentColor}
   .fstatus .st.working,.fstatus .st.queued{background:var(--blue-bg);color:var(--blue)}
   .fstatus .st.working::before{animation:agpulse 1.2s ease-in-out infinite}
@@ -4055,7 +4057,9 @@ async function lvStart(){
     ws.onerror=()=>rej(new Error('live: no connection'));ws.onclose=()=>rej(new Error('live: closed'));setTimeout(()=>rej(new Error('live: no answer in 8 s')),8000);});
   if(!VC.on){ws.close();return;}
   ws.onmessage=ev=>{let m={};try{m=JSON.parse(ev.data);}catch(e){return;}lvMsg(m);};
-  ws.onclose=()=>{if(VC.ws!==ws)return;VC.ws=null;LV.on=false;if(VC.on)lvRedial();};
+  // the connection dropped with words heard but not handed over: they go in front of the next question (the first half of a
+  // request was lost this way and only its last sentence was answered, 2026-11-19)
+  ws.onclose=()=>{if(VC.ws!==ws)return;if(LV.heard.trim()&&!LV.asking&&performance.now()-LV.heardAt<15000)LV.lost={text:LV.heard.trim(),at:Date.now()};VC.ws=null;LV.on=false;if(VC.on)lvRedial();};
   VC.ws=ws;LV.ws=ws;LV.on=true;LV.frameAt=0;LV.lastDid=null;LV.did=null;LV.asking=false;LV.direct=false;LV.heard='';LV.reply='';
   ready=true;for(const m of early)ws.send(m);early.length=0;   // what was said while it started
   LV.note='Live voice (beta): it hears you while it talks, so you can cut in.'+(LV.gated?' It listens for your voice only.':lvMe()?' Listening for your voice only is not available right now, so it hears everyone.':'');vcNote(LV.note);
@@ -4080,7 +4084,8 @@ function lvMsg(m){
     LV.heard+=m.delta;LV.heardAt=now;$('#vcHeard').textContent='“'+LV.heard.trim()+'”';return;}
   if(t==='session.output_transcript.delta'){
     // this page's own answer being spoken (already in the conversation) is counted off until all of it has come back
-    if(LV.direct){LV.directGot+=lvChars(m.delta);if(LV.directGot<=LV.directLen+3)return;LV.direct=false;LV.reply='';}
+    // (with room for the engine's own "One moment." counted in: the answer's last word once showed as a new reply, "you.", 2026-11-19)
+    if(LV.direct){LV.directGot+=lvChars(m.delta);if(LV.directGot<=LV.directLen*1.25+12)return;LV.direct=false;LV.reply='';}
     if(LV.asking||LV.dropOut)return;   // the "let me look" before the answer, or the rest of a stopped one
     if(!LV.reply)LV.replyQ=LV.heard.trim()||'…';
     LV.reply+=m.delta;VC.pending={q:LV.replyQ,a:LV.reply.trim()};vcThread(true);return;}
@@ -4089,7 +4094,9 @@ function lvMsg(m){
     if(d.id&&d.id===LV.lastDid)return;LV.lastDid=d.id;   // the same hand-off twice is ignored. (A 4 s rule here once threw away a real question that arrived right behind another after a connection stall, 2026-11-11.)
     LV.did=d.id||null;LV.asking=true;LV.askedAt=now;LV.reply='';VC.pending=null;$('#vcHeard').textContent='';
     const lt=VC.turns[VC.turns.length-1];if(lt&&lt.lv&&Date.now()-lt.t<8000)VC.turns.pop();   // the "let me look" just before the hand-off is not an answer
-    const q=d.words?String(d.task||'').trim():ok?heard:String(d.task||heard).trim();if(q)vcAsk(q);return;}
+    let q=d.words?String(d.task||'').trim():ok?heard:String(d.task||heard).trim();
+    if(q&&LV.lost&&Date.now()-LV.lost.at<60000)q=LV.lost.text+' '+q;LV.lost=null;
+    if(q)vcAsk(q);return;}
   if(t==='session.input.ignored'){   // someone else's voice, or this voice coming back from the loudspeaker: said once, briefly
     if(!m.while_speaking){vcNote('Ignored a voice that did not sound like you.');clearTimeout(LV.noteT);LV.noteT=setTimeout(()=>{if(LV.on)vcNote(LV.note||'');},4000);}
     return;}
@@ -4697,7 +4704,7 @@ const CV_TERM={};   // run id -> the terminal's text as last read, so a redraw s
 function cvTermPaint(el,it){const pre=el.querySelector('pre.term');if(!pre)return;const t=CV_TERM[it.run]||'',low=pre.scrollHeight-pre.scrollTop-pre.clientHeight<24;
   pre.innerHTML=t?escapeHtml(t).replace(/^(\$ .*)$/gm,'<b>$1</b>')+(agRunLive(it.run)?'<i class="cur"></i>':''):'<span class="dim">Nothing run yet.</span>';
   if(low||!pre.dataset.seen){pre.scrollTop=pre.scrollHeight;pre.dataset.seen=1;}}   // follows the newest line unless you scrolled up to read
-function cvTermFill(el,it){const rr=agRun(it.run),v=rr?rr.steps+(agRunLive(it.run)?'':'e'):'x';cvTermPaint(el,it);
+function cvTermFill(el,it){const rr=agRun(it.run),v=rr?rr.steps+(agRunLive(it.run)?(it.box?'t'+Math.floor(Date.now()/3000):''):'e'):'x';cvTermPaint(el,it);   // a terminal in the agent's own computer is read again every 3 seconds while it works: a long command prints between steps
   if(el.dataset.v===String(v))return;el.dataset.v=v;
   fetch('api/terms/'+it.run+'.txt?v='+v).then(r=>r.ok?r.text():'').then(t=>{CV_TERM[it.run]=t;cvTermPaint(el,it);}).catch(()=>{delete el.dataset.v;});}
 async function agPoll(){
@@ -4758,21 +4765,24 @@ function agJobFrames(w){let changed=false;
       :i.type!=='area'&&i.type!=='arrow'&&i.x>=f.x-1&&i.y>=f.y-1&&i.x+i.w<=f.x+f.w+1&&i.y+i.h<=f.y+f.h+1));   // and what is yours inside it (the card it is about)
     if(!mine.length)continue;
     const [side,top]=Array.isArray(f.pad)?f.pad:[150,500];
-    const x0=Math.min(...mine.map(i=>i.x))-side,y0=Math.min(...mine.map(i=>i.y))-top;
-    const x1=Math.max(...mine.map(i=>i.x+i.w))+side,y1=Math.max(...mine.map(i=>i.y+i.h))+side;
+    // it only grows to hold its work: a frame stretched bigger by hand keeps that size (it snapped back to the fit on the next look or reload, 2026-12-03)
+    const x0=Math.min(f.x,Math.min(...mine.map(i=>i.x))-side),y0=Math.min(f.y,Math.min(...mine.map(i=>i.y))-top);
+    const x1=Math.max(f.x+f.w,Math.max(...mine.map(i=>i.x+i.w))+side),y1=Math.max(f.y+f.h,Math.max(...mine.map(i=>i.y+i.h))+side);
     if(Math.abs(x0-f.x)>1||Math.abs(y0-f.y)>1||Math.abs(x1-f.x-f.w)>1||Math.abs(y1-f.y-f.h)>1){Object.assign(f,{x:x0,y:y0,w:x1-x0,h:y1-y0});
       const el=w.querySelector(`.cv-item[data-id="${f.id}"]`);if(el)el.replaceWith(cvItemEl(f));changed=true;}
   }
   return changed;
 }
+let agWhy=null;   // the run whose status reason is open
 function agStatus(box,rid){
   const r=agRun(rid);if(!box)return;
   if(!r){box.innerHTML='';return;}
   const active=['queued','working','waiting','team'].includes(r.status);
   const step=r.status==='waiting'?(r.question||''):r.status==='failed'?(r.error||''):active||r.status==='unfinished'||r.status==='partial'?r.step:'';
-  box.innerHTML=`${r.member?`<span class="st" style="background:var(--card);color:${escapeAttr(r.member.color||'#475569')}">${escapeHtml(r.member.name)}</span>`:''}<span class="st ${r.status==='team'?'working':r.status}">${AG_LABEL[r.status]||r.status}</span>${step?`<span class="step" title="${escapeAttr(step)}">${escapeHtml(step)}</span>`:''}${active?'<button data-a="stop" title="Stop this task">Stop</button>':''}${active&&!r.parent?'<button data-a="steer" title="Give this task new direction: its Lead re-plans (parts stuck at a dead end are stopped)">Redirect</button>':''}${!active&&!r.parent?'<button data-a="follow" title="Ask for more on this task: the same agent or team carries on in this frame">Follow up</button>':''}<button data-a="steps" title="Every step the agent took">Steps</button>`;
+  box.innerHTML=`${r.member?`<span class="st" style="background:var(--card);color:${escapeAttr(r.member.color||'#475569')}">${escapeHtml(r.member.name)}</span>`:''}<span class="st why ${r.status==='team'?'working':r.status}" data-a="why" title="Click: why it says this">${escapeHtml(r.label||AG_LABEL[r.status]||r.status)}</span>${agWhy===rid&&r.why?`<span class="fwhy">${escapeHtml(r.why)}</span>`:''}${step?`<span class="step" title="${escapeAttr(step)}">${escapeHtml(step)}</span>`:''}${active?'<button data-a="stop" title="Stop this task">Stop</button>':''}${active&&!r.parent?'<button data-a="steer" title="Give this task new direction: its Lead re-plans (parts stuck at a dead end are stopped)">Redirect</button>':''}${!active&&!r.parent?'<button data-a="follow" title="Ask for more on this task: the same agent or team carries on in this frame">Follow up</button>':''}<button data-a="steps" title="Every step the agent took">Steps</button>`;
   box.onpointerdown=e=>e.stopPropagation();
-  box.onclick=async e=>{const b=e.target.closest('button');if(!b)return;
+  box.onclick=async e=>{if(e.target.closest('[data-a="why"]')||e.target.closest('.fwhy')){agWhy=agWhy===rid?null:rid;agStatus(box,rid);return;}   // a click on the status pill: the reason for it, in words (2026-11-24)
+    const b=e.target.closest('button');if(!b)return;
     if(b.dataset.a==='stop'){b.disabled=true;try{await api('runs/'+rid+'/stop',{method:'POST'});}catch(err){}agPoll();}
     else if(b.dataset.a==='follow')agFlyOpen(r);
     else if(b.dataset.a==='steer')agFlyOpen(Object.assign({},r,{steer:true}));
@@ -4828,17 +4838,18 @@ function newsNoIds(t){return String(t||'').replace(/\s*\b[cr](?=[a-z0-9]*\d)[a-z
 function newsTold(ids,questions=[]){if(ids.length||questions.length)api('news/told',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({runs:ids,questions})}).catch(()=>{});}
 function agAnnounce(){
   if(!VC.on||(VC.state!=='listening'&&VC.state!=='')||!vcVoice()||!VC.speak)return;   // replies off: the phone app's notifications say it instead; ears down: it still speaks
-  const qs=NEWS.waiting.filter(q=>!q.told&&!AG.said.has(q.id+q.question)),ds=NEWS.done;   // told: read out before, even before a reload
+  const here=r=>!cvBoardId||r.board===cvBoardId;   // on a board the voice speaks only of that board's teams; the board list speaks of all (another board's news landed in a new board's conversation, 2026-11-27)
+  const qs=NEWS.waiting.filter(q=>here(q)&&!q.told&&!AG.said.has(q.id+q.question)),ds=NEWS.done.filter(here);   // told: read out before, even before a reload
   const ask=q=>`${q.member?'The '+q.member.name:'The agent'}${newsWhere(q)} is asking: ${q.question}`;
   if(NEWS.first){NEWS.first=false;   // the voice just opened: one summary of everything since you were last told
     if(ds.length+qs.length>1){
       const n=ds.length,m=qs.length;
       const head=`While you were away, ${n?`${n} task${n===1?'':'s'} ended`:''}${n&&m?' and ':''}${m?`${m} question${m===1?' is':'s are'} waiting on you`:''}.`;
-      newsTold(ds.map(d=>d.id),qs.map(q=>q.id));qs.forEach(q=>AG.said.add(q.id+q.question));NEWS.done=[];
+      newsTold(ds.map(d=>d.id),qs.map(q=>q.id));qs.forEach(q=>AG.said.add(q.id+q.question));NEWS.done=NEWS.done.filter(d=>!here(d));
       vcChime();vcNews([head,...ds.map(newsDoneLine),...qs.map(ask),'Want me to go through any of them?'].join(' '));return;}
   }
   const d=ds[0];
-  if(d){NEWS.done=ds.slice(1);newsTold([d.id]);vcChime();
+  if(d){NEWS.done=NEWS.done.filter(x=>x!==d);newsTold([d.id]);vcChime();
     if(d.draft&&d.draft.app==='substack'&&(d.status==='done'||d.status==='partial')){NEWS.draft=Object.assign({at:Date.now()},d.draft);
       vcNews(newsDoneLine(d)+' Say "show me" and I take you to it. Read the preview, then press Publish on the card when it is right.');return;}
     vcNews(newsDoneLine(d)+(d.status==='done'||d.status==='partial'?' Want me to read the results, show you the frame, or is there anything else?':''));return;}
@@ -5079,11 +5090,12 @@ function orgJobNow(m){   // one teammate's part of the latest job: working, seco
   const j=orgJob();if(m.id==='lead'){const live=['queued','working','waiting','team'].includes(j.status);
     return {r:j,cls:live?'working':j.status==='done'?'done':j.status==='partial'?'waiting':'',label:j.status==='team'?'Managing':AG_LABEL[j.status],text:live?j.step:j.task};}
   const ps=AG.runs.filter(r=>r.parent===j.id&&r.member&&r.member.id===m.id),last=ps[ps.length-1];
-  if(!last)return {cls:'',label:'Not started yet',text:''};
+  if(!last){const on=['queued','working','waiting','team'].includes(j.status)?AG.runs.filter(r=>r.parent===j.id&&['queued','working','waiting'].includes(r.status)&&r.member).map(r=>r.member.name):[];
+    return on.length?{cls:'',label:on.length===1?'Waiting for '+on[0]:`Waiting for ${on.length} teammates`,text:`Not started yet. The Lead hands out the next part when ${on.join(', ')} finish${on.length===1?'es':''}.`}:{cls:'',label:'Not started yet',text:''};}
   const ok=ps.filter(r=>r.check&&r.check.pass).length,tally=`${ps.length} part${ps.length===1?'':'s'}, ${ok} passed`;
   if(['queued','working','waiting'].includes(last.status))return {r:last,cls:last.retry_of?'waiting':'working',label:last.retry_of?'Second try':AG_LABEL[last.status],text:last.status==='waiting'?last.question:last.step||last.task};
   if(last.check)return last.check.pass?{r:last,cls:'done',label:'Passed',text:tally}:{r:last,cls:'waiting',label:'Not done',text:`${tally}. Missing: ${last.check.missing||''}`};
-  return {r:last,cls:last.status==='done'?'done':'',label:AG_LABEL[last.status],text:tally};
+  return {r:last,cls:last.status==='done'?'done':'',label:last.label||AG_LABEL[last.status],text:last.label?last.why:tally};
 }
 function orgPaint(){
   if($('#org').hidden||!AG.team)return;

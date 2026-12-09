@@ -1304,6 +1304,10 @@ OUTSIDE_HINT = ' A calendar, email or Drive question asked while the user is ins
 
 
 
+YES_BUT = re.compile(r"\b(but|actually|only (half|part|the)|(first|other) half|half (of )?(it|the)|not (just|only)|as well|in addition|instead|"
+                     r"i (also )?(want|wanted|meant|need)|rather than|except|missing|you (forgot|missed))\b", re.I)
+
+
 def small_talk(question, history=(), waiting=(), here='', apps=(), pending=''):
     """Where this message needs to look: ('chat', reply) for banter, else ('boards' | 'outside' | 'both', None).
     'outside' and 'both' only when some app is connected (apps = their names)."""
@@ -1317,6 +1321,8 @@ def small_talk(question, history=(), waiting=(), here='', apps=(), pending=''):
                                '(another board, another space, fewer or other things, another name). Reply {"intent": "change"}.'
                                '\n- yes / no: their message agrees to it ("sure", "go on", "sounds good") or turns it down ("not now", '
                                '"skip it"). Reply {"intent": "yes"} or {"intent": "no"}, never a chat reply.'
+                               '\n- A YES WITH A CORRECTION IS A CHANGE: "yeah, but I also wanted...", "that\'s half of it...", "right, and '
+                               'then actually do it", "yes, only...", agrees AND adds or corrects something. Reply {"intent": "change"}, never "yes".'
                                '\n- A QUESTION IS NOT A NO: "does that mean...?", "are there outstanding tasks?", "what will they do?", '
                                '"why?" asks about what you said or about the job. Reply {"intent": "boards"}: it is answered and the offer '
                                'stays open. Only a plain refusal is "no".' % pending)
@@ -1327,6 +1333,8 @@ def small_talk(question, history=(), waiting=(), here='', apps=(), pending=''):
     intent, reply = out.get('intent'), ' '.join(str(out.get('reply') or '').split())
     if intent == 'no' and pending and (question.rstrip().endswith('?') or re.match(r'^\W*(?:does|do|is|are|what|why|how|which|will|would|can|could|so)\b', question, re.I)):
         intent = 'boards'   # a question, whatever the model made of it: "are there outstanding tasks...?" dropped a team offer (2026-11-08)
+    if intent == 'yes' and pending and len(question.split()) > 8 and YES_BUT.search(question):
+        intent = 'change'   # "Yeah, that's the first half... but I actually wanted it to then do the job" started the team unchanged (2026-11-24)
     if intent in ('change', 'yes', 'no') and pending:
         return intent, None
     if intent == 'chat' and reply:
@@ -1373,24 +1381,71 @@ PROPOSE = {'type': 'function', 'function': {'name': 'propose_board_cards', 'desc
         'required': ['where', 'frame_title']}}}
 
 
+BOX = bool(os.environ.get('BOX_URL'))   # the engineer has a computer of its own (box/service.py): what a team can and cannot do changes
+BOX_CANNOT_RUN = """nothing it starts keeps running after the job ends, and you
+            cannot open an app that runs in its engineer's computer: what comes back is files and code (its engineer CAN
+            install things, start an app or a server and test it there; that is never a cannot)."""
+BOX_CAN_INSTALL = """A team CAN install and run an outside tool or package (a GitHub project, an npm or pip package, a
+            command-line program): its engineer has a computer of its own with the internet for that; never a cannot.
+            What it cannot is install anything INTO the user's own apps or machines (a skill set up in their Claude Code or
+            Codex, a tool added to the running app): 'install Hill Climb in my Claude Code' -> cannot: 'install it on
+            your machines; it can try it in its own computer and report'."""
+BOX_CAN_FILES = """It can make a Markdown (.md) file on the board, and its engineer can make other real files in its
+            computer (a PDF, a Word file, a spreadsheet, a picture, a cut of a video, a zip) and bring them to the
+            board; never a cannot."""
+BOX_PART_CHECK = """But no teammate
+can hear sound, push, deploy or name a branch (commits land on
+team/<job id>), and only an engineer can run a command, install anything, use node or npm, or start the app or a server
+(it has a computer of its own for that): when the "done when" asks another teammate for one of those, or anyone for
+sound, a push or a deploy, a frame that says"""
+NO_TEAMMATE_CAN = """WHAT NO TEAMMATE CAN DO (a done_when that needs one of these can never pass, so never write one): hear or speak
+sound, use a microphone (the demo tester is a headless browser: it clicks, types and reads the page), push to GitHub,
+deploy, or name a branch (an engineer's commits always land on the team's own branch, team/<job id>). ONLY AN ENGINEER
+can run a command, install anything, use node or npm, or start the app or a server: it has a computer of its own for
+the job (a Linux machine with the internet). A part that needs any of those goes to an engineer, and
+its done_when asks for the command and what it printed. ANYTHING THAT MUST BE MADE WITH A TOOL installed in that
+computer (a diagram drawn with an installed program, a file converted or rendered by one) is made by the ENGINEER,
+finished, and brought to the board as a file or picture; its done_when names that file or picture. A writer has no such
+tool: it can only type the source text, which is not the thing the user asked for.""" if BOX else """WHAT NO TEAMMATE CAN DO (a done_when that needs one of these can never pass, so never write one): start the app or a
+server, use node or npm, install anything, hear or speak sound, use a microphone (the demo tester is a headless
+browser: it clicks, types and reads the page), push to GitHub, deploy, or name a branch (an engineer's commits always
+land on the team's own branch, team/<job id>). ONLY AN ENGINEER can run a command: it has a shut-in terminal (code_run)
+for checks and tests with python3 and git, with no network; a part that needs a command run goes to an engineer, and
+its done_when asks for the command and what it printed."""
+BOX_PLAN_REVIEW = """WHAT A TEAM CAN DO: read the board and web pages; an engineer edits code on its own branch, and has a computer of
+its own with the internet where it installs and runs things (a GitHub project, an npm or pip package, a command-line
+tool), starts an app or a server and tests it (that is allowed and normal). WHAT IT CANNOT: install anything into the user's
+own apps or machines (a skill into their Claude Code or Codex, a tool into the running app), deploy, merge, push.
+1. "outside": name every thing the plan says to install into or run on the user's own apps or machines (not in the
+   engineer's computer, and not just read about), in a few words; else "". Example: "add the Hill Climb skill to the user's
+   Claude Code" -> "Hill Climb in their Claude Code: a team cannot install there"."""
 INTENT_FIELDS = """ "want": "<what the user wants and why, in one or two plain sentences, spoken to them: 'You want ...'>",
+ "does": "<the work the team will actually DO to get there, said to them right after the words 'The team will': one
+          short phrase of plain verbs naming the real doing (read, compare, install, run, build, test, draw), under 20
+          words, e.g. 'install it in its own computer, run it there and draw the diagram with it'. Never the hand-back
+          again, and never 'write a file about it' when the user asked for the thing to be done>",
  "deliver": "<what the team will hand back: the one or two that fit best, joined with 'and', only from these kinds:
-             findings with sources, a written plan, a comparison table, the content itself written on the board (a copy,
+             findings with sources,""" + (""" a file or picture made in its engineer's computer and brought to the board (a diagram,
+             a chart, a PDF, a spreadsheet; when the user asks for a thing MADE WITH a tool, 'a diagram with the Mermaid one',
+             the hand-back is that thing itself, said plainly: 'the diagram as a picture on the board, made with the
+             Mermaid program'; never a Markdown file about it),""" if BOX else "") + """ a written plan, a comparison table, the content itself written on the board (a copy,
              a transcript, a file's text, as a card or notes), a Markdown (.md) file on the board, a working demo page on
              the board, drafts for them to send, a draft or post in a connected app (a Substack post, published after
              their yes), code changes on a branch for them to review. A report, write-up or memo ALWAYS includes
-             'a Markdown (.md) file on the board' (the report as one file they can open and share). Never promise a demo page
-             when the user asked for a copy, a file or words: a demo is only for something they will click and try>",
+             'a Markdown (.md) file on the board' (the report as one file the user can open and share). Never promise a demo page
+             when the user asked for a copy, a file or words: a demo is only for something the user will click and try>",
  "cannot": "<the part of the JOB THE USER ASKED FOR that no team can do, or empty (usually empty). Never name things the user did
-            not ask for (the user asked to find practices for sale: buying one or contacting sellers is NOT part of it). A team CAN write code for Clewbert,
-            on its own branch that the user reviews. It cannot put anything live (deploy, merge, change the running
-            app), cannot store sign-ins, tokens or keys, cannot start the app (its engineer can run checks and tests in a
+            not ask for (the user asked to find practices for sale: buying one or contacting sellers is NOT part of it). A team CAN write code for Clewbert, on its own branch that the user reviews. It cannot put anything live (deploy, merge, change the running
+            app), cannot store sign-ins, tokens or keys, """ + (BOX_CANNOT_RUN if BOX else """cannot start the app (its engineer can run checks and tests in a
             shut-in terminal with no network), and nothing it makes keeps
-            running after it ends. It cannot install or run an outside tool, skill or package (a Claude Code or Codex
+            running after it ends.""") + """ A team CAN run an experiment among its own agents ('run it', 'simulate it', 'let the
+            agents talk to each other and see what forms'): the Lead gives every teammate a turn, up to 8 teammates a
+            round and 5 rounds, and each round reads what the rounds before wrote. That is never a cannot; only 'keep it
+            running for days' is ('keep running after the job ends'). """ + (BOX_CAN_INSTALL if BOX else """It cannot install or run an outside tool, skill or package (a Claude Code or Codex
             skill, a GitHub project, an npm or pip package): its engineer's terminal has no internet; a team can only read
-            about one and copy its idea by hand ('try Hill Climb' -> cannot: 'install or run Hill Climb itself').
-            It can make a Markdown (.md) file on the board, but not a PDF, a Word file or a
-            spreadsheet: 'drop it back as a PDF' -> cannot: 'make a PDF; it makes a .md file'.
+            about one and copy its idea by hand ('try Hill Climb' -> cannot: 'install or run Hill Climb itself').""") + """
+            """ + (BOX_CAN_FILES if BOX else """It can make a Markdown (.md) file on the board, but not a PDF, a Word file or a
+            spreadsheet: 'drop it back as a PDF' -> cannot: 'make a PDF; it makes a .md file'.""") + """
             What a CONNECTED APP (listed below) can do is NOT a cannot: a team does it, after their yes (Substack connected
             and the user asks to post or publish there: the team drafts it and publishes it when the user says yes, so cannot is
             empty; same for sending from Gmail). Only an app that is not connected makes a cannot ('post it on LinkedIn'
@@ -1419,7 +1474,7 @@ def team_intent(task, bid=None):
 
 # acts no team does (the gated ones: send, post, spend, put live, keep sign-ins): only a request that asks for one gets a "can't" line
 GATED = re.compile(r"\b(buy|buying|purchase|pay|paying|spend|place an order|order (?:a|an|the|some|me)|book (?:a|an|the|me|us|it)|"
-                   r"send|sending|email|e-mail|message|text (?:me|him|her|them|the|a)|dm|call|phone|"
+                   r"send|sending|email|e-mail|message|text (?:me|them|her|them|the|a)|dm|(?<!we.ll )(?<!let.s )call|phone|"
                    r"contact|reach out|post|posting|publish|tweet|reply|sign up|sign in|log in|login|apply|submit|transfer|"
                    r"subscribe|hire|deploy|merge|go live|put (?:it )?live|ship|install|password|api key|token|keep running|"
                    r"every (?:day|week|hour|morning)|schedule)\b", re.I)
@@ -1439,6 +1494,7 @@ def intent_of(out, asked=''):
     if asked and not (GATED.search(asked) and set(tokens(cannot)) & set(tokens(asked))):
         cannot = ''   # "can't contact sellers or buy a practice" when the user only asked to find practices: the line is only for an act the user asked for
     return {'want': ' '.join(str(out.get('want') or '').split())[:400],
+            'does': re.sub(r'^(the team will|it will|will)\s+', '', ' '.join(str(out.get('does') or '').split()), flags=re.I).rstrip('.')[:200],   # the doing, said before the hand-back: "hand back a Markdown file" alone sounded like no work would be done (2026-11-24)
             'deliver': re.sub(r'\bhis\b', 'your', re.sub(r'\b(him|her|them|the user)\b', 'you', deliver)),   # "published after his yes" was read back to the user (2026-11-13)
             'cannot': cannot, 'acts': out.get('acts') is True,
             'avoid': ' '.join(str(out.get('avoid') or '').split()).rstrip('.')[:200]}   # non-goals: what an eager team would do that the user did not ask for (2026-11-07)
@@ -1447,9 +1503,9 @@ def intent_of(out, asked=''):
 PART_CHECK = """You check one part of an AI team's work on the user's Clewbert board. You get the part (what the teammate
 was asked to do), its "done when" (what must be in its frame for the part to count as done) and everything the teammate
 put in its frame. Decide whether the "done when" is met by what is actually in the frame. Be strict about what it asks
-for (every item, every source it says), not about style. Words like "I could not find" do not meet it. But no teammate
+for (every item, every source it says), not about style. Words like "I could not find" do not meet it. """ + (BOX_PART_CHECK if BOX else """But no teammate
 can start the app or a server, use node or npm, hear sound, push, deploy or name a branch (commits land on
-team/<job id>), and only an engineer can run a command: when the "done when" asks for one of those, a frame that says
+team/<job id>), and only an engineer can run a command: when the "done when" asks for one of those, a frame that says""") + """
 so plainly and does the rest PASSES; never send it back for the impossible piece. An engineer's frame that quotes a
 command and what it printed has run it: that counts.
 SETTLED: when the frame reports a test, score, comparison or experiment, ask whether its result could have come out
@@ -1502,6 +1558,33 @@ def advise(task, done_when, missing, frame_text, steps):
         cut = text[:700].rfind('. ')
         text = text[:cut + 1] if cut > 300 else text[:700]
     return text
+
+
+STUCK_LOOK = """You are a second pair of eyes on one AI teammate working on the user's Clewbert board. It has taken many
+steps. You get its task, what done looks like, the files and pictures already in its frame, its recent steps in order,
+the last things it said to itself, and the last results it got. Decide ONE of:
+"progress": the recent steps are getting it closer: new things tried that gave new results, errors being fixed one by one.
+"stuck": it is going round. Signs: the same few actions again and again with small changes (a new file name, a new
+number) and the same result; redoing work that is already in its frame; chasing a goal the task never asked for (a
+"better" shape, a check nobody wanted); trusting a tool result that cannot tell it what it wants to know. Work that
+already meets the done-when and is still being redone is stuck.
+"cannot": what it is after cannot be had with what it has (a login it lacks, a machine it cannot reach), and it keeps trying.
+"why": one plain sentence for the user, who cannot see the steps: what it keeps doing and what set it off. No jargon.
+"tell": said to the teammate, under 500 characters: what to stop, and the ONE next thing to do. When what is in its frame
+already meets the done-when, tell it to write its short result and finish now. Name no tool: you do not know which it has.
+Empty for "progress".
+Reply with JSON only: {"state": "progress" or "stuck" or "cannot", "why": "<sentence>", "tell": "<words to the teammate>"}"""
+
+
+def stuck_look(task, done_when, things, steps, said, results):
+    """Is this teammate still getting somewhere? -> {'state': progress|stuck|cannot, 'why', 'tell'}"""
+    out = chat([{'role': 'system', 'content': STUCK_LOOK}, {'role': 'user', 'content':
+                'THE TASK: %s\n\nDONE WHEN: %s\n\nFILES AND PICTURES IN ITS FRAME: %s\n\nITS RECENT STEPS:\n%s\n\nWHAT IT LAST SAID TO ITSELF:\n%s\n\nTHE LAST RESULTS IT GOT:\n%s'
+                % (task[:3000], done_when or '(not stated)', ', '.join(things) or 'none', '\n'.join('- ' + x for x in steps),
+                   '\n'.join('- ' + x for x in said) or '(nothing)', '\n---\n'.join(results) or '(nothing)')}], 400, timeout=120)
+    out = out if isinstance(out, dict) else {}
+    state = out.get('state') if out.get('state') in ('stuck', 'cannot') else 'progress'
+    return {'state': state, 'why': ' '.join(str(out.get('why') or '').split())[:300], 'tell': ' '.join(str(out.get('tell') or '').split())[:500]}
 
 
 SURFACE_CHECK = """You check one thing an AI teammate wrote on the user's Clewbert board against the web page it cites, read
@@ -1590,12 +1673,7 @@ members working under the Lead. Each member is one of these kinds:
   voice: strips filler and repeats, sets asides apart, adds nothing. One member, alone, when the job is to clean up,
   structure or make sense of something the person said or wrote; never a researcher, writer or checker beside it.
 %sPick only the kinds this job needs. Two members of one kind are fine when the work splits (one researcher per platform).
-WHAT NO TEAMMATE CAN DO (a done_when that needs one of these can never pass, so never write one): start the app or a
-server, use node or npm, install anything, hear or speak sound, use a microphone (the demo tester is a headless
-browser: it clicks, types and reads the page), push to GitHub, deploy, or name a branch (an engineer's commits always
-land on the team's own branch, team/<job id>). ONLY AN ENGINEER can run a command: it has a shut-in terminal (code_run)
-for checks and tests with python3 and git, with no network; a part that needs a command run goes to an engineer, and
-its done_when asks for the command and what it printed.
+""" + NO_TEAMMATE_CAN + """
 
 Name each by its part of the job ("LinkedIn API researcher"), not by its kind alone.
 WHAT THE TOOLS CAN CARRY (size every part by this): a member reads an item 2,000 words at a time; a note holds one
@@ -1642,12 +1720,7 @@ or a long card word for word. Copying a card or file into a Markdown file is ONE
 copies it whole, any size), so a member whose part is to read, quote or rebuild a file's content for a copy is "one_call": "add_file".
 The transcript of a video or recording is ONE transcribe call, so a member whose part is to fetch, read or assemble
 captions or a transcript is "one_call": "transcribe".
-WHAT NO TEAMMATE CAN DO (a done_when that needs one of these can never pass, so never write one): start the app or a
-server, use node or npm, install anything, hear or speak sound, use a microphone (the demo tester is a headless
-browser: it clicks, types and reads the page), push to GitHub, deploy, or name a branch (an engineer's commits always
-land on the team's own branch, team/<job id>). ONLY AN ENGINEER can run a command: it has a shut-in terminal (code_run)
-for checks and tests with python3 and git, with no network; a part that needs a command run goes to an engineer, and
-its done_when asks for the command and what it printed.
+""" + NO_TEAMMATE_CAN + """
 For each member:
 - "asked": does the ask (in the user's words) or what the team hands back actually call for this member's work? true/false.
   (A study of a file format is not called for by "copy this card"; a demo is not called for by "a file" or "words";
@@ -1661,12 +1734,12 @@ Reply with JSON only: {"members": [{"name": "<exactly as proposed>", "asked": tr
 
 PLAN_REVIEW = """You review a plan for a team of AI agents with fresh eyes, before it starts. You did not write it. Answer two
 pointed questions; do not redesign the plan.
-WHAT A TEAM CAN DO: read the board and web pages; an engineer edits code on its own branch and runs python3 and git
+""" + (BOX_PLAN_REVIEW if BOX else """WHAT A TEAM CAN DO: read the board and web pages; an engineer edits code on its own branch and runs python3 and git
 commands, checks and tests in a shut-in terminal (that is allowed and normal). WHAT IT CANNOT: install or run any outside
 tool, skill or project (a Claude Code or Codex skill, a GitHub project, an npm or pip package: the terminal has no
 internet), start the app, deploy, merge, push.
 1. "outside": name every outside tool, skill or project the plan says to try, use or run (not just read about), in a
-   few words; else "". Example: "try Hill Climb on one branch" -> "Hill Climb, a Claude Code skill: cannot be installed".
+   few words; else "". Example: "try Hill Climb on one branch" -> "Hill Climb, a Claude Code skill: cannot be installed".""") + """
 2. "settled": does the plan decide success with a test or score the team writes itself for the very thing it builds?
    Such a test passes from the start, so "keep the change only if it scores better" can never be met. Say so in a few
    words; else "". Example: "write one test for the runner, then try Hill Climb, keep it only if the test scores better"
@@ -1809,7 +1882,11 @@ Where the user is: %s.%s Their spaces (folders of boards), each with some of its
 %s
 Reply with JSON only:
 {"task": "<the job in their own words, complete enough to hand to a team: what to find, compare, plan or build;
-          only the part a team can do (see cannot)>",
+          only the part a team can do (see cannot). WHEN THE SELECTED ITEM IS ITSELF AN INSTRUCTION (a sticky note or
+          card that says what to do: 'Have an engineer install X and make me Y') and the user says 'figure out my intention',
+          'work out what I mean', 'do this', 'do what it says' or the like: the task IS that instruction, carried out
+          in full, in its words. Understanding it is YOUR job, done here; never write 'work out what the user intends' into the
+          task, and never ask a team to analyse or explain their own note>",
  "why": "<when the user did not ask for a team: why it is a bigger job, in a few plain words ('several vendors to find and
           compare'); empty when the user asked for a team>",
  "board_name": "<a short name for a new board for this goal, 2 to 5 words>",
