@@ -482,6 +482,12 @@ TOOLS = [
     tool('ask_user', 'Ask the person one short question and wait for the answer. It shows as a note in your frame.', {'question': S}),
     tool('finish', 'End the task with a short summary of what you found and what is still open.', {'summary': S}),
 ]
+# an engineer's finish: the change is proven by a command the server runs itself, not by the engineer's word for it
+ENG_FINISH = tool('finish', 'End the task with a short summary of what you changed and what is still open. After a code change, '
+                  'proof = the ONE command line that shows the change works (a test that would fail without it). The server runs '
+                  'it itself and you finish only when it exits 0. proof = "none" only when nothing at all can be run for this '
+                  'change; say why in the summary.', {'summary': S, 'proof': S})
+PROOF_WAIT = 300          # seconds the proof command gets in the engineer's own computer (60 in the shut-in terminal)
 BROWSER_TOOLS = [
     tool('browser_open', 'Open a web page in your browser. You get the page as numbered things you can use, plus its text.', {'url': S}),
     tool('browser_look', 'Look at the page again (after it changed, or to see the numbers again).'),
@@ -842,7 +848,7 @@ class Runner:
         return r and {'id': rid, 'task': r['task'], 'status': r['status'], 'steps': r['steps']}
 
     # ---------- starting, answering, stopping ----------
-    def start(self, bid, task, selected=(), anchor=None, mode='team', member=None, parent=None, intent=None, done_when=None, ask=None):
+    def start(self, bid, task, selected=(), anchor=None, mode='team', member=None, parent=None, intent=None, done_when=None, ask=None, note=None):
         """A new task. Its frame goes next to the selected items (anchor {x, y, unit} from the page), next to the Lead's
         frame for a teammate's part, or right of the board. mode 'team' gives it to the board's Lead when the team has
         teammates; 'one' is a single agent. member/parent: a teammate's part handed out by a Lead run. ask: the person's
@@ -929,6 +935,8 @@ class Runner:
                     BUILD_STEPS if (member and member.get('id') in STRONG_ROLES) or BUILDING.search(task) else PART_STEPS
                 prompt += ('\n\nYOUR PART IS DONE WHEN: %s\nA checker reads your frame against this when you finish. You '
                            'have %d steps: put each result in your frame as soon as you have it.' % (done_when, steps))
+            if note:
+                prompt += '\n\n' + note
         else:
             prompt += '\n\nTASK: ' + task
             if ask and plain(ask) != plain(task):
@@ -1265,6 +1273,8 @@ class Runner:
         words about it, and a demo it built is opened once (a verifier that reads the board's say-so proves nothing, 2026-11-07)."""
         mine = [str(i.get('label') or '') for i in self.board_items(c['board']) if i.get('agent') == c['id'] and i.get('type') in ('file', 'img', 'media')]
         facts = '\n\nFILES AND PICTURES IN THIS FRAME (counted by the server; nothing else is there, whatever the notes say): %s' % (', '.join(mine) or 'none')
+        if c.get('proof'):
+            facts += '\n\n' + proof_text(c)
         try:
             v = talk.check_part(c['task'], c['done_when'], self.frame_words(c) + facts)
         except (OSError, ValueError, KeyError) as e:
@@ -1320,11 +1330,14 @@ class Runner:
         piece = c['check']['missing'] or c['check']['why']
         task = ('SECOND TRY, ONE PIECE ONLY. Your first try fell short; everything it put in its frame still counts. Do ONLY this '
                 'missing piece now, nothing else, in this frame: %s\n\n(The whole part, for context, was: %s)' % (piece, c['task']))
+        did = [' '.join(s['text'].split())[:160] for s in c['steps'][-30:] if not s['text'].startswith(('Checked ', 'Asked the advisor'))]
+        tried = ('WHAT YOUR FIRST TRY DID, oldest first (a second try starts with no memory of it). It fell short, so where a '
+                 'source or a way in did not give the missing piece, do not go there the same way again:\n- ' + '\n- '.join(did)) if did else None
         advice = self.advice(c, piece)   # effort scaling: the same approach failed once, so a stronger model says what to change (2026-11-07)
         if advice:
             task += '\n\nADVICE FROM THE ADVISOR (a stronger model, asked once because the first try fell short; follow it): ' + advice
         x = self.start(p['board'], task, p.get('selected', []), {'x': frame['x'] + frame['w'] + 200 * u, 'y': frame['y'], 'unit': u},
-                       member=c.get('member'), parent=p['id'], done_when='this piece is in the frame, complete: %s' % piece)   # a small piece with its own small check (2026-11-05)
+                       member=c.get('member'), parent=p['id'], done_when='this piece is in the frame, complete: %s' % piece, note=tried)   # a small piece with its own small check (2026-11-05)
         x['retry_of'] = c['id']
         p['children'].append(x['id'])
         self.save(x)
@@ -1424,7 +1437,7 @@ class Runner:
                 break
             offered = LEAD_TOOLS if r.get('lead') else TOOLS + (BROWSER_TOOLS if BROWSER_URL else [])
             if str((r.get('member') or {}).get('id', '')).startswith('engineer'):
-                offered = offered + CODE_TOOLS + (BOX_TOOLS if BOX_URL else [])   # the team's branch of a code base: read, edit, check, commit, a shut-in terminal; and a computer of its own
+                offered = [ENG_FINISH if t['function']['name'] == 'finish' else t for t in offered] + CODE_TOOLS + (BOX_TOOLS if BOX_URL else [])   # the team's branch of a code base: read, edit, check, commit, a shut-in terminal; and a computer of its own
             elif not r.get('lead') and code.repos(os.path.dirname(self.dir)):
                 offered = offered + CODE_READ   # a researcher or checker reads the code (and the engineer's changes) itself
             apps = [] if r.get('lead') else integrations.tools(r['board'])   # connected apps (Settings), unless off on this board
@@ -2051,6 +2064,11 @@ class Runner:
                 and not r.get('code_clean'):
             return ('Not finished: your changes are not committed with a clean check. Run code_check, fix what it reports, '
                     'then code_commit, then finish.')
+        if name == 'finish' and str((r.get('member') or {}).get('id', '')).startswith('engineer') and r.get('code_repos') \
+                and not r.get('proof'):
+            said = self.prove(r, ' '.join(str(a.get('proof') or '').split()))
+            if said:
+                return said
         if name == 'assign' and r.get('lead'):
             return self.assign(r, a.get('assignments'), call_id)
         if name == 'finish' and r.get('parent') and BUILDING.search(r['task']) and not r.get('built') and not r.get('lead') \
@@ -2104,6 +2122,8 @@ class Runner:
                 dr = r['draft']
                 r['summary'] += ' [On Substack: "%s" is saved as a draft, not published. Cover picture: %s. Pictures inside the post: %d. Its preview and Publish button are on the board.]' % (
                     dr['title'], dr['cover'] or 'none', dr['pictures'])
+            if r.get('proof'):   # from the record, whatever the summary claims
+                r['summary'] += ' [%s]' % proof_text(r)
             unsure = [x for x in (r.get('acts') or {}).values() if x['state'] == 'unknown'] if not r.get('parent') else []
             if unsure:   # from the record, whatever the summary claims: an answer that never came back is not a yes and not a no
                 r['summary'] += ' [Not known: %s may or may not have gone through. Look before it is done again.]' % '; '.join(
@@ -3044,6 +3064,40 @@ class Runner:
         item = {'type': 'note', 'text': text, 'card': 1, 'grow': 'h', 'fs': fs, **({'_src': source} if source else {})}
         return self.place(r, item, width, (lines + 1.5) * fs * 1.5 + fs * 2.4)
 
+    def prove(self, r, command):
+        """An engineer's code change is proven by a command the server runs itself: in the engineer's own computer when it
+        has used one, else in the shut-in terminal on its branch. '' when it exited 0, or when the engineer says nothing
+        can be run (the record keeps that, and any proof that failed before it); else why finish is refused.
+        (The checker took a frame that quotes a command and its output as the command having run, until 2026-12-10.)"""
+        where = 'in your computer, from /work' if r.get('box') else 'in the terminal on your branch (code_run)'
+        if not command:
+            return ('Not finished: a code change is proven by a command, not by words. Finish again with proof = the ONE command '
+                    'line that shows the change works (a test that would fail without it). The server runs it itself, %s, and you '
+                    'finish only when it exits 0. If nothing at all can be run for this change, proof = "none" and say why in '
+                    'your summary.' % where)
+        if command.strip('"\'.').lower() == 'none':
+            r['proof'] = {'command': '', 'failed': r.get('proof_failed', '')}
+            self.step(r, 'Finished with no proof run' + (' (its proof failed before: %s)' % r['proof_failed'][:90] if r.get('proof_failed') else ''))
+            return ''
+        try:
+            if r.get('box'):
+                out = self.box_cmd(r, '( cd /work && %s )' % command, PROOF_WAIT)
+                exit_code = out.get('code') if out.get('done') and not out.get('error') else None
+                printed = box_text(out)
+            else:
+                data = os.path.dirname(self.dir)
+                work = code.workspace(data, r['code_repos'][-1], self.root(r)['id'], code.named_base(self.root(r).get('task')))
+                exit_code, printed = shell.run(data, r['id'], work, command)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as e:
+            exit_code, printed = None, 'It could not be run: %s' % e
+        self.step(r, 'The server ran its proof: %s (%s)' % (command[:90], 'did not end' if exit_code is None else 'exit %d' % exit_code))
+        if exit_code != 0:
+            r['proof_failed'] = command[:300]
+            return ('Not finished: the server ran your proof itself (%s) and it did not exit 0:\n%s\nFix the code, not the test, '
+                    'commit, and finish again with the proof.' % (where, printed[-1500:]))
+        r['proof'] = {'command': command[:300]}
+        return ''
+
     def use_code(self, r, name, a):
         """An engineer's tools, all inside its own worktree of the code base (agents/code.py). The first one an engineer
         uses on a code base also hands it the notes the engineer before it left and the smoke test's result."""
@@ -3108,6 +3162,7 @@ class Runner:
                 if repo not in r['code_repos']:
                     r['code_repos'].append(repo)
                 r['code_clean'] = False
+                r.pop('proof', None)
                 if os.path.normpath(str(a.get('path') or '')) == PROGRESS:
                     r['progress_written'] = True
                 self.step(r, '%s %s in %s' % ('Changed' if name == 'code_edit' else 'Wrote', str(a.get('path'))[:80], repo))
@@ -3426,6 +3481,7 @@ class Runner:
         if repo not in r.setdefault('code_repos', []):
             r['code_repos'].append(repo)
         r['code_clean'], r['built'] = ok, True
+        r.pop('proof', None)
         if repo in r.get('box_unsent', []):
             r['box_unsent'].remove(repo)
         self.step(r, 'Brought its commits on %s back from its computer (%s, branch %s)' % (repo, new[:7], code.branch(team)))
@@ -4042,6 +4098,15 @@ def svg_picture(path):
                 return f.read()
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+
+
+def proof_text(r):
+    """What the server itself ran to prove an engineer's change, as a line for the summary and the checker."""
+    p = r['proof']
+    if p['command']:
+        return 'Proof, run by the server itself and not taken from the notes: `%s` exited 0.' % p['command']
+    return 'No proof: the server ran no command for this code change%s.' % (
+        '; the proof the engineer first gave failed (`%s`)' % p['failed'] if p.get('failed') else ', the engineer said none can be run')
 
 
 def box_text(out, looked=False):
