@@ -487,6 +487,7 @@ ENG_FINISH = tool('finish', 'End the task with a short summary of what you chang
                   'proof = the ONE command line that shows the change works (a test that would fail without it). The server runs '
                   'it itself and you finish only when it exits 0. proof = "none" only when nothing at all can be run for this '
                   'change; say why in the summary.', {'summary': S, 'proof': S})
+CUT_LINE = re.compile(r'^[^\w\n]*(?:\.\.\.|…)[^\w\n]*$', re.M)   # a line of a file that is nothing but an ellipsis
 PROOF_WAIT = 300          # seconds the proof command gets in the engineer's own computer (60 in the shut-in terminal)
 BROWSER_TOOLS = [
     tool('browser_open', 'Open a web page in your browser. You get the page as numbered things you can use, plus its text.', {'url': S}),
@@ -1978,8 +1979,9 @@ class Runner:
             text = str(a.get('text') or '').strip()
             if len(text) < 2:
                 return 'Not added: the file needs text.'
-            if '...' in text or '…' in text:
-                return 'Not added: the file text has "..." in it. Write the whole thing, nothing cut.'
+            cut = CUT_LINE.search(text)   # dots standing in for left-out text; dots inside a sentence or a quote are fine (a finished report was refused 5 times for one quoted "...", 2026-12-11)
+            if cut:
+                return 'Not added: this line of the file is only "...", which stands for text left out: "%s". Write what belongs there, nothing cut.' % cut.group(0).strip()[:80]
             it = self.add_file(r, str(a.get('name') or ''), text)
             return ('Made the file %s (%d characters) in your frame. Say its name in your summary.' % (it['label'], len(text))) if it else 'Not added: the frame is gone.'
         if name in ('add_card', 'add_note', 'add_text', 'add_file', 'add_link', 'make_demo') and r.get('drafted'):   # the preview + Publish card are the hand-back (a writer kept adding its own draft card, 2026-11-06)
