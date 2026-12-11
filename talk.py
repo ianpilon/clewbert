@@ -1320,7 +1320,11 @@ Decide WHERE their message needs to look.
   lands and what it is made from, not the size of the ask: "convert the selected card to a markdown file", "write this
   up as a post", "make a comparison table of these" are jobs even when one step does them (one agent then does that
   step); so is anything too big for one answer: research, compare, plan, build or gather from several places; and
-  so is any ask for a team or agents ("spin up a team on this", "get the agents on it"). Reading, looking up,
+  so is any ask for a team or agents ("spin up a team on this", "get the agents on it"); and so is a question that
+  asks for a JUDGMENT on something on the canvas which cannot be given from the item alone, because it takes checking
+  the item's claims outside it ("is the selected object worth investing in?", "should I buy this?", "is this legit?",
+  "is this any good for us?"): he is asked before anything starts, so the item's own sales words are never handed back
+  as a verdict (2026-12-11). Reading, looking up,
   checking or answering is never a job: a question about what is on the boards or how a team is doing is boards,
   and their calendar, email or files are outside, from any board. A question about what a team that already finished
   here found is boards: the answer is on the board. Asking for that work again, or for a result that is not on the
