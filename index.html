@@ -1392,7 +1392,7 @@ function cvDownload(it){
   if((it.type==='media'||it.type==='file')&&/^api\//.test(it.src||''))return {href:it.src,name:named(it.label,it.type==='media'?'Video':'file',ext(it.src))};
   if(it.type==='shot')return {href:'api/shots/'+it.run+'.jpg',name:named("Agent's browser "+(it.label||''),'Agent browser','jpg')};
   if(it.type==='term')return {href:'api/terms/'+it.run+'.txt',name:named("Agent's terminal "+(it.label||''),'Agent terminal','txt')};
-  if(it.type==='web'&&it.demo)return {href:it.url,name:named(it.label,'Demo','html')};
+  if(it.type==='web'&&it.demo)return {href:it.url,name:named(it.label,it.page?'Page':'Demo','html')};
   if(it.type==='note'&&String(it.text||'').trim())return {name:named(String(it.text).split(/\s+/).slice(0,6).join(' '),'Note','txt'),text:()=>it.text};
   if(it.type==='area')return {name:named(it.text,'Frame','txt'),text:()=>[it.text||'Frame',...cvInside(it).filter(i=>i.type==='note'&&String(i.text||'').trim())
     .sort((a,b)=>a.y-b.y||a.x-b.x).map(i=>i.text.trim())].join('\n\n')+'\n'};
@@ -2500,7 +2500,7 @@ function cvItemEl(it){
   }else if(it.type==='web'){ // a live web page on the board: drag it by its bar, use the site below it
     // an agent's demo runs sealed off: no same-origin, so its code cannot reach the canvas or your login
     const src=it.demo?it.url+'?v='+((agRun(it.run)||{}).demo_v||0):safeUrl(it.url),rr=it.demo&&agRun(it.run);
-    el.innerHTML=`<div class="frame"><div class="webbar"><i${it.demo?' class="demo"':''}></i><span title="${escapeAttr(it.url)}">${escapeHtml(it.demo?(it.sub?'Substack draft, as Substack holds it now':'Demo · '+(it.label||'')+(rr&&rr.member?' · by '+rr.member.name:'')):it.url)}</span>${it.sub?'<button class="wb-reload" title="Read the draft from Substack again, after editing it there">Reload</button>':''}<a href="${escapeAttr(it.demo?it.url:safeUrl(it.url))}" target="_blank" rel="noopener">Open ↗</a></div>${it.preview?`<div class="webprev">${it.demo?'Working demo':'Live web page'}</div>`:`<iframe src="${escapeAttr(src)}" data-v="${escapeAttr(src)}" sandbox="${it.demo?'allow-scripts allow-forms allow-pointer-lock':'allow-scripts allow-same-origin allow-forms allow-popups'}" referrerpolicy="no-referrer" loading="lazy"></iframe>`}</div>`;
+    el.innerHTML=`<div class="frame"><div class="webbar"><i${it.demo?' class="demo"':''}></i><span title="${escapeAttr(it.url)}">${escapeHtml(it.demo?(it.sub?'Substack draft, as Substack holds it now':(it.page?'Page · ':'Demo · ')+(it.label||'')+(rr&&rr.member?' · by '+rr.member.name:'')):it.url)}</span>${it.sub?'<button class="wb-reload" title="Read the draft from Substack again, after editing it there">Reload</button>':''}<a href="${escapeAttr(it.demo?it.url:safeUrl(it.url))}" target="_blank" rel="noopener">Open ↗</a></div>${it.preview?`<div class="webprev">${it.page?'The file as a page':it.demo?'Working demo':'Live web page'}</div>`:`<iframe src="${escapeAttr(src)}" data-v="${escapeAttr(src)}" sandbox="${it.page?'allow-popups allow-popups-to-escape-sandbox':it.demo?'allow-scripts allow-forms allow-pointer-lock':'allow-scripts allow-same-origin allow-forms allow-popups'}" referrerpolicy="no-referrer" loading="lazy"></iframe>`}</div>`;
     el.querySelector('.webbar a').addEventListener('pointerdown',e=>e.stopPropagation());
     const rb=el.querySelector('.wb-reload');if(rb){rb.addEventListener('pointerdown',e=>e.stopPropagation());rb.onclick=e=>{e.stopPropagation();const f=el.querySelector('iframe');if(f)f.src=it.url+'?v='+Date.now();};}
     requestAnimationFrame(()=>cvWebFit(el));

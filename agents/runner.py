@@ -12,7 +12,7 @@ ended, then reads their results and either hands out a next round or writes the 
 """
 import base64, hashlib, http.client, ipaddress, json, os, queue, re, secrets, shutil, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 import integrations, models, openloom, skills, talk
-from . import code, shell, skillfiles, web
+from . import code, mdpage, shell, skillfiles, web
 
 MODEL_URL = os.environ.get('AGENT_MODEL_URL', '')   # a chat/completions address with tool calls on your own machine, or pick a provider in Settings
 MODEL = os.environ.get('AGENT_MODEL', '')
@@ -461,7 +461,8 @@ TOOLS = [
     tool('add_file', 'Make a real Markdown (.md) file on the board: it sits in your task frame as a file card the person can open, '
          'download and share. To COPY a file or card that is on the board, give from_item = its id and leave text out: the '
          'server copies its whole content, word for word, any size, in this one call (never retype a file yourself). '
-         'Otherwise name = a short file name ending in .md and text = the whole file, in Markdown, complete (nothing cut, no "...").',
+         'Otherwise name = a short file name ending in .md and text = the whole file, in Markdown, complete (nothing cut, no "..."). '
+         'The app itself shows every such file as a designed HTML page beside its card: never build a page of a file with make_demo.',
          {'name': S, 'text': S, 'from_item': S}),
     tool('make_demo', 'Build a working demo: ONE complete HTML page (its CSS in <style>, its JavaScript in <script>, nothing '
          'else needed) that shows what you found or built. It opens as a live card in your frame, and you get back any '
@@ -1983,7 +1984,7 @@ class Runner:
             if cut:
                 return 'Not added: this line of the file is only "...", which stands for text left out: "%s". Write what belongs there, nothing cut.' % cut.group(0).strip()[:80]
             it = self.add_file(r, str(a.get('name') or ''), text)
-            return ('Made the file %s (%d characters) in your frame. Say its name in your summary.' % (it['label'], len(text))) if it else 'Not added: the frame is gone.'
+            return ('Made the file %s (%d characters) in your frame, and the app put the same file as an HTML page beside it (never build that page yourself). Say the file\'s name in your summary.' % (it['label'], len(text))) if it else 'Not added: the frame is gone.'
         if name in ('add_card', 'add_note', 'add_text', 'add_file', 'add_link', 'make_demo') and r.get('drafted'):   # the preview + Publish card are the hand-back (a writer kept adding its own draft card, 2026-11-06)
             return 'Not added: the draft as Substack holds it and its Publish card are already in your frame, and nothing more goes on the board about it. Call finish.'
         if name == 'add_card':   # a card is a note with a title line: the same checks, then drawn as a card
@@ -3040,8 +3041,27 @@ class Runner:
         except (OSError, AttributeError):
             pass
         u = r['lay']['u']
-        return self.place(r, {'type': 'file', 'label': name, 'src': 'api/files/' + fn, 'mime': 'text/markdown', 'size': len(data),
+        card = self.place(r, {'type': 'file', 'label': name, 'src': 'api/files/' + fn, 'mime': 'text/markdown', 'size': len(data),
                               'preview': re.sub(r'[ \t]+', ' ', text[:600]).strip()}, 260 * u, 340 * u)
+        if card:
+            self.file_page(r, name, text)
+        return card
+
+    def file_page(self, r, name, text):
+        """The file as an HTML page beside its card, made by code (agents/mdpage.py), so nobody asks an agent to retype a
+        report as a page (2026-12-11). A file saved again under the same name updates its page."""
+        did = '%s-%s-page' % (r['id'], re.sub(r'[^a-z0-9]+', '-', re.sub(r'\.md$', '', name.lower())).strip('-')[:35].strip('-') or 'file')
+        try:
+            with open(os.path.join(self.demos, did + '.html.tmp'), 'w') as f:
+                f.write(mdpage.page(name, text))
+            os.replace(os.path.join(self.demos, did + '.html.tmp'), os.path.join(self.demos, did + '.html'))
+        except OSError:
+            return
+        r['demo_v'] = r.get('demo_v', 0) + 1   # the page card reloads when this changes
+        if did not in r.setdefault('pages', []):
+            r['pages'].append(did)
+            self.place(r, {'type': 'web', 'url': 'api/demos/%s.html' % did, 'demo': True, 'page': True, 'run': r['id'],
+                           'label': re.sub(r'\.md$', '', name, flags=re.I)}, r['lay']['inner'], 520 * r['lay']['u'], wide=True)
 
     def place_note(self, r, text, source=None, card=False):
         """A sticky note holds one short thought: a fixed square that cuts off what does not fit. Anything over 120
