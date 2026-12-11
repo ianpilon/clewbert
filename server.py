@@ -2675,7 +2675,7 @@ def propose_team(plan, here_board, here_space, spaces, sel=None):
     task = ' '.join(str(plan.get('task') or '').split())[:1200]
     if not task:
         return None
-    mode = 'one' if plan.get('mode') == 'one' else 'team'
+    mode = 'one' if plan.get('mode') == 'one' or not models.flag('teams') else 'team'   # Teams switch off: one agent, and the words say so
     who = 'an agent' if mode == 'one' else 'a team'
     lead = ('' if plan.get('explicit') or plan.get('offer') else "That's a bigger job: %s. " % plan['why'].rstrip('.') if plan.get('why')
             else "That's a bigger job. ")   # the user did not ask for a team: say why one is offered (the offer says it in its own words)

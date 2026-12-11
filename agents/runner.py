@@ -856,6 +856,10 @@ class Runner:
         rid = 'r' + secrets.token_hex(6)
         task = ' '.join(str(task).split())[:1500]
         team = self.team(bid)['members']
+        if member is None and (mode == 'one' or not models.flag('teams')):   # Teams switch off (Settings): one agent does the job
+            mode = 'one'
+            if re.search(r"code changes|engineer's computer", str((intent or {}).get('deliver') or '')):
+                member = dict(STARTERS['engineer'], id='engineer')   # only an engineer has the code tools and the proof step
         if member is None and mode == 'team' and len(team) > 1:
             member = team[0]   # the Lead
         title = ('%s: %s' % (member['name'], task) if parent else task)[:90]
@@ -1227,6 +1231,8 @@ class Runner:
         words += '\n\nFILES AND PICTURES THIS JOB PUT ON THE BOARD (counted by the server; nothing else is there, whatever the notes say): %s' % (
             ', '.join(str(i.get('label') or '') for i in self.job_things(r)) or 'none')
         kids = [self.runs[c] for c in r.get('children', []) if c in self.runs]
+        if not any(x.get('code_repos') or x.get('box') for x in [r] + kids):   # an agent with no code tools said it wrote, ran and committed a script, and passed (2026-12-10)
+            words += '\n\nCODE AND COMMANDS (from the server): nobody on this job changed code, ran a command or made a commit. Any note that says so is not true.'
         retried = {x.get('retry_of') for x in kids if (x.get('check') or {}).get('pass')}
         gaps = []   # a team once said Done while its own notes said the user's spreadsheet was never read
         for x in kids:

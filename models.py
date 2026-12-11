@@ -45,7 +45,7 @@ def load():
     return _cache['data']
 
 
-FLAGS = ('critic', 'notes')   # on/off switches: critic = the plan critic reviews every team design before the team starts (off until its experiment is done, 2026-11-05); notes = a long result an agent read gets notes before it is cut short (off until tried on real jobs, 2026-12-09)
+FLAGS = ('critic', 'notes', 'teams')   # on/off switches: teams = a Lead designs a team for each job; off, one agent does the job (2026-12-10: on 15 real jobs one agent passed 12 in 70 min, the team 11 in 186 min); critic = the plan critic reviews every team design before the team starts (off until its experiment is done, 2026-11-05); notes = a long result an agent read gets notes before it is cut short (off until tried on real jobs, 2026-12-09)
 
 
 def flag(name):
