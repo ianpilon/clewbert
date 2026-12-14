@@ -164,6 +164,7 @@
   .cv-sep{color:var(--muted-2);font-size:14px;margin:0 -4px}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px;padding:18px 24px 24px;max-width:1400px}
   .bcard{position:relative;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;cursor:pointer;box-shadow:var(--shadow);min-width:0}
+  a.bcard{display:block;color:inherit;text-decoration:none}
   .bcard:hover{border-color:var(--border-strong);box-shadow:var(--shadow-lift)}
   .bcard .cvprev{height:160px;border:none;border-bottom:1px solid var(--border);border-radius:0;margin:0}
   .bmeta{padding:11px 14px 13px;display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -1552,19 +1553,18 @@ function homePaint(){
     card.addEventListener('drop',e=>{e.preventDefault();card.classList.remove('drop');const bid=e.dataTransfer.getData('text/x-board');if(bid)moveBoard(bid,x.id);});
     return card;};
   const boardCard=b=>{
-    const card=document.createElement('div');card.className='bcard';card.draggable=true;
+    const card=document.createElement('a');card.className='bcard';card.href='#'+b.id;card.draggable=true;   // a real link: Command-click, middle click and the right-click menu open the board in a new tab (2026-12-14)
     const n=b.count??b.items.length,sp=spaceOf(b)&&spaceOf(b)!==HOME.space?' · '+escapeHtml(spaceName(spaceOf(b))):'';   // in a parent space or on the top level: which space it is in
     const by=homePill(b);
     card.innerHTML=`<div class="cvprev">${n?`<img class="cvprev-shot" alt="" loading="lazy" decoding="async" src="api/boardshots/${b.id}${cvShotDark()}.jpg?u=${b.updated}&v=${CV_SHOT_V}">`:''}<div class="cvprev-inner"></div><span class="cvprev-badge"></span>${by}</div>
       <div class="bmeta"><span class="bname">${escapeHtml(b.name)}</span><span class="bsub">${n} item${n===1?'':'s'} · edited ${ago(b.updated)}${sp}</span></div>
       <button class="bmore" title="Move or delete">⋯</button>`;
-    card.onclick=()=>{location.hash=b.id;};
     card.addEventListener('pointerenter',()=>cvPrefetch(b.id));   // pointing at a board starts loading it
     card.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/x-board',b.id);e.dataTransfer.effectAllowed='move';card.classList.add('dragging');
       // drag a small name label: Chrome cancels the drag when it has to picture a card with a big preview
       const g=$('#dragGhost');g.textContent=b.name;e.dataTransfer.setDragImage(g,12,14);});
     card.addEventListener('dragend',()=>card.classList.remove('dragging'));
-    card.querySelector('.bmore').onclick=e=>{e.stopPropagation();boardMenu(b,e.currentTarget);};
+    card.querySelector('.bmore').onclick=e=>{e.preventDefault();e.stopPropagation();boardMenu(b,e.currentTarget);};
     grid.appendChild(card);
     const box=card.querySelector('.cvprev');box._id=b.id;box._updated=b.updated;box._count=b.count;box._bounds=b.bounds;
     // the server keeps a picture of each board (one small download your browser keeps); no picture yet: drawn here, live
