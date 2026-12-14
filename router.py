@@ -44,7 +44,7 @@ class Watchdog:
                 if r['status'] == 'working' and now - last > STALL_MIN * 60000 and not r.get('watch_stall'):
                     r['watch_stall'] = now
                     stalled.append(r)
-                elif (r['status'] in ('unfinished', 'failed') and not r.get('parent') and not r.get('watch_retry')
+                elif (r['status'] in ('unfinished', 'failed') and not r.get('parent') and not r.get('watch_retry') and not r.get('budget_stop')
                       and (r.get('ended') or 0) > self.since):
                     r['watch_retry'] = now
                     retry.append(r)

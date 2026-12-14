@@ -33,6 +33,7 @@ try:
 except ImportError:
     push = None
 import router
+import repeats
 import skills as skillbook   # the Upskill store (a profile's skill counts are called skills)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tools'))
 import miro_import
@@ -898,6 +899,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, BRIEFER.view(parts[2]))
         if parts == ['api', 'settings']:
             return self.reply(200, dict(models.public(), local=local_models(), startup=local_models(False), widget_token=widget_token()))
+        if len(parts) == 3 and parts[:2] == ['api', 'repeats'] and BOARD_ID.match(parts[2]):
+            return self.reply(200, {'repeats': REPEATS.view(parts[2])})
         if parts == ['api', 'integrations']:
             bid = (urllib.parse.parse_qs(self.path.partition('?')[2]).get('board') or [''])[0]
             return self.reply(200, integrations.public(bid if BOARD_ID.match(bid) else None))
@@ -1434,7 +1437,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.read_body())
             RUNNER.told([str(x) for x in body.get('runs') or []][:200], [str(x) for x in body.get('questions') or []][:200])
             return self.reply(200, {'ok': True})
-        if len(parts) == 4 and parts[:2] == ['api', 'runs'] and BOARD_ID.match(parts[2]) and parts[3] in ('answer', 'stop', 'follow', 'steer'):
+        if len(parts) == 4 and parts[:2] == ['api', 'runs'] and BOARD_ID.match(parts[2]) and parts[3] in ('answer', 'stop', 'follow', 'steer', 'repeat'):
+            if parts[3] == 'repeat':   # set, change or remove the job's timer (Tasks: Repeat this job)
+                req = json.loads(self.read_body())
+                said = REPEATS.set(parts[2], str(req.get('every') or ''), str(req.get('at') or ''))
+                return self.reply(200, {'ok': bool(said), 'said': said, 'repeats': REPEATS.view(RUNNER.runs[parts[2]]['board']) if said else []})
             if parts[3] == 'steer':
                 return self.reply(200, {'ok': bool(RUNNER.steer(parts[2], str(json.loads(self.read_body()).get('text') or '')))})
             if parts[3] == 'stop':
@@ -1724,7 +1731,7 @@ class Handler(BaseHTTPRequestHandler):
                         pend['asked'] = question   # kept with what it adds: why it is on the board
                         PENDING[talk_id] = pend
                         result['answer'] = pend['say']
-                        for k in ('task', 'show', 'open', 'view', 'web_card', 'add_teammate', 'follow_up', 'steer', 'agent_answer', 'edit'):
+                        for k in ('task', 'show', 'open', 'view', 'web_card', 'add_teammate', 'follow_up', 'steer', 'agent_answer', 'edit', 'repeat'):
                             result.pop(k, None)   # one thing at a time: what it said it is about to do, nothing else
                         result['sources'] = result.get('sources') or []
                 edit = result.pop('edit', None)
@@ -1766,6 +1773,10 @@ class Handler(BaseHTTPRequestHandler):
                 more = result.pop('follow_up', None)   # {'run', 'text'}: more work on a task that ended
                 if more and RUNNER.follow_up(more['run'], more['text']):
                     result['followed'] = more['run']
+                rep = result.pop('repeat', None)   # {'run', 'every', 'at'}: a job set to start again on a timer; the words come from what was really set
+                said = rep and REPEATS.set(rep['run'], rep['every'], rep['at'])
+                if said:
+                    result['answer'], result['repeated'] = said, rep['run']
                 said_back = result.pop('agent_answer', None)   # {'run', 'text'}: the user answered one of the waiting questions
                 if said_back and said_back['text'] and RUNNER.answer(said_back['run'], said_back['text']):
                     result['answered'] = said_back['run']
@@ -3440,6 +3451,7 @@ class _NoPush:   # notifications are optional here: the watchdog and router stil
 
 
 WATCHDOG = router.Watchdog(RUNNER, PUSH or _NoPush())
+REPEATS = repeats.Repeats(DATA, RUNNER)   # jobs set to start again on a timer
 
 
 def put_away_agent_boards():

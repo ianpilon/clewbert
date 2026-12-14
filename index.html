@@ -706,6 +706,10 @@
   .tk-sec ol{margin:4px 0 0;padding-left:0;list-style:none}
   .tk-sec li{padding:3px 0;border-bottom:1px solid var(--hover)}
   .tk-sec li time{display:inline-block;min-width:62px;color:var(--muted);font-size:11px}
+  .tk-rep form{display:flex;gap:6px;margin:4px 0 6px;flex-wrap:wrap}
+  .tk-rep select,.tk-rep input{border:1px solid var(--border);border-radius:7px;padding:5px 7px;font:inherit;font-size:12.5px;background:var(--card);color:var(--ink);min-width:0}
+  .tk-rep select{flex:1}
+  .tk-rep button{border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--ink);font-weight:600;padding:0 12px}
   .tk-ask p{color:var(--amber)}
   .tk-ask form{display:flex;gap:6px;margin-top:6px}
   .tk-ask input{flex:1;min-width:0;border:1px solid var(--border);border-radius:7px;padding:6px 8px;font:inherit;font-size:12.5px}
@@ -3739,7 +3743,8 @@ function stgPaint(){
     <input class="stg-m" list="stgL-${j}" value="${escapeAttr(c.model||'')}" autocomplete="off" spellcheck="false"><select class="stg-l" title="Which of your own models runs this job" hidden></select><datalist id="stgL-${j}"></datalist><button class="oe-cx stg-test" title="Save, then send this model one tiny question">Test</button></div><div class="stg-res"></div></div>`;}).join('');
   $('#stgFlags').innerHTML=`<div class="stg-job" data-flag="critic"><div class="stg-jn"><b>Plan critic</b>reviews every new team before it starts</div>
     <div class="oe-row"><label class="stg-flag"><input type="checkbox" class="stg-f"${d.flags&&d.flags.critic?' checked':''}> On: the critic hands the Lead the smallest team that still delivers the whole job, with a reason for every member it cuts. Off: teams run exactly as designed. Either way every job gets a score when it ends, so the two can be compared on the Agents screen.</label></div></div><div class="stg-job" data-flag="notes"><div class="stg-jn"><b>Notes on what was read</b>instead of cutting an old result short</div>
-    <div class="oe-row"><label class="stg-flag"><input type="checkbox" class="stg-f"${d.flags&&d.flags.notes?' checked':''}> On: when a long page, card or frame an agent read is about to leave its view, the agents model first writes notes on it for that agent's task, and the notes stay. This costs one more model call for each long result. Off: the agent keeps only the first few lines of an old result, as before. Either way the agent can read the thing again in full.</label></div></div>`;
+    <div class="oe-row"><label class="stg-flag"><input type="checkbox" class="stg-f"${d.flags&&d.flags.notes?' checked':''}> On: when a long page, card or frame an agent read is about to leave its view, the agents model first writes notes on it for that agent's task, and the notes stay. This costs one more model call for each long result. Off: the agent keeps only the first few lines of an old result, as before. Either way the agent can read the thing again in full.</label></div></div><div class="stg-job"><div class="stg-jn"><b>Job budget</b>the most model calls one job may use</div>
+    <div class="oe-row"><label class="stg-flag"><input type="number" id="stgBudget" min="0" max="100000" step="10" value="${d.budget}" style="flex:none;width:90px"> A model call is one turn of one agent. The Lead and every teammate count together. At four fifths of this number the agents are told to finish; at the number the job stops and keeps what it found. A follow-up gives the job a fresh budget. 0 means no limit.</label></div></div>`;
   $('#stgKeys').innerHTML=provs.map(([p,n])=>`<div class="oe-row" data-prov="${p}"><span class="stg-kn">${escapeHtml(n)}</span>
     <input type="password" class="stg-k" autocomplete="new-password" spellcheck="false" placeholder="${d.keys[p]?'Saved, ends in '+escapeAttr(d.keys[p].slice(1)):'Paste your '+escapeAttr(n)+' key'}">${d.keys[p]?'<button class="oe-cx stg-rm" title="Delete this key from the server">Remove</button>':''}</div>`).join('');
   document.querySelectorAll('#stgJobs .stg-job').forEach(row=>{
@@ -3818,7 +3823,7 @@ function stgGather(){
 async function stgSave(done){
   const g=stgGather();if(g.problem&&!STG.drop.size){stgMsg(g.problem,true);return false;}
   const flags={};document.querySelectorAll('#stgFlags [data-flag]').forEach(x=>flags[x.dataset.flag]=x.querySelector('.stg-f').checked);
-  try{STG.data=await api('settings',putJson(JSON.stringify({jobs:g.jobs,keys:g.keys,flags})));}catch(e){stgMsg('Not saved. Reload the page and try again.',true);return false;}
+  try{STG.data=await api('settings',putJson(JSON.stringify({jobs:g.jobs,keys:g.keys,flags,budget:$('#stgBudget').value.trim()===''?STG.data.budget:Math.max(0,Math.round(+$('#stgBudget').value)||0)})));}catch(e){stgMsg('Not saved. Reload the page and try again.',true);return false;}
   Object.keys(g.keys).forEach(p=>delete STG.lists[p]);STG.drop=new Set();stgPaint();stgMsg(done||'Saved. The next question or task uses these.');return true;
 }
 async function stgTest(row){
@@ -4972,7 +4977,19 @@ $('#cvHistBtn').onclick=e=>{e.stopPropagation();cvHistoryDownload();};
 $('#cvHelpBtn').onclick=e=>{e.stopPropagation();$('#cvMenu').hidden=true;$('#cvHelp').hidden=false;};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#cvMenu,#cvMenuBtn,#cvHelp,#cvWhy,#menu')){$('#cvMenu').hidden=true;$('#cvHelp').hidden=true;$('#cvWhy').hidden=true;if(!CV_REC.on)$('#cvScrim').hidden=true;}});
 // every task on the board, grouped the way you act on them; a teammate's part sits under its Lead's task
-function tkpOpen(){sideClose('tkp');oeClose();$('#tkp').hidden=false;tkpPaint();viewMark();}
+function tkpOpen(){sideClose('tkp');oeClose();$('#tkp').hidden=false;tkpPaint();viewMark();repsLoad();}
+// jobs set to start again on a timer (the server's repeats.py): which tasks on this board repeat, and when each starts next
+AG.reps=[];
+async function repsLoad(){if(!cvBoard)return;try{AG.reps=(await api('repeats/'+cvBoard.id)).repeats||[];}catch(e){return;}if(!$('#tkp').hidden)tkpPaint();}
+function repOf(id){return AG.reps.find(x=>x.runs.includes(id));}
+function tkRepeat(r){   // the "Repeat this job" part of an open task row
+  const rep=repOf(r.id),now=new Date(),hm=rep?rep.at:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  const day=rep&&rep.every==='week'?rep.words.split(' on ')[1].split(' at ')[0]:now.toLocaleDateString('en-US',{weekday:'long'});
+  const opt=(v,t)=>`<option value="${v}"${(rep?rep.every:'off')===v?' selected':''}>${t}</option>`;
+  return `<div class="tk-sec tk-rep"><label>Repeat this job</label><form data-rep="${escapeAttr(r.id)}"><select name="every" title="How often this job starts again">${opt('off','Does not repeat')}${opt('hour','Every hour, counted from when you save')}${opt('day','Every day')}${opt('weekdays','Monday to Friday')}${opt('week','Every week on '+escapeHtml(day))}</select>
+    <input type="time" name="at" value="${escapeAttr(hm)}" title="The time of day it starts (not used for every hour)"><button>Save</button></form>
+    <p class="muted">${rep?`This job starts again ${escapeHtml(rep.words)}. Next start: ${escapeHtml(rep.when)}.${rep.skipped?` Starts skipped because the job before was still going: ${rep.skipped}.`:''}`:'Each start is a new job from the same task and the same selected items, in its own frame, with its own result. A start is skipped while the job before it is still going.'}</p></div>`;
+}
 function tkpClose(){$('#tkp').hidden=true;viewMark();}
 $('#tkpClose').onclick=tkpClose;
 /* Each task is a compact row (who, status, first line); click it to open everything about it in place: the full
@@ -4981,7 +4998,7 @@ $('#tkpClose').onclick=tkpClose;
 AG.tkOpen=new Set();AG.tkParts=new Set();AG.tkSteps={};AG.tkAll=new Set();
 function tkpPaint(){
   const box=$('#tkpList');
-  if(box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;   // never redraw under your typing
+  if(box.contains(document.activeElement)&&['INPUT','SELECT'].includes(document.activeElement.tagName))return;   // never redraw under your typing or an open list
   const kids=id=>AG.runs.filter(r=>r.parent===id),tops=AG.runs.filter(r=>!r.parent).reverse();
   const waitingOn=r=>r.status==='waiting'||kids(r.id).some(waitingOn);
   const groups=[['Waiting on you',tops.filter(waitingOn)],['Working',tops.filter(r=>!waitingOn(r)&&['queued','working','team'].includes(r.status))],
@@ -5003,6 +5020,7 @@ function tkRow(r,depth,nParts,partsOpen){
       ${r.summary?`<div class="tk-sec"><label>Result</label><p>${escapeHtml(r.summary)}</p></div>`:''}
       ${(r.demos||[]).length?`<div class="tk-sec"><label>Demos</label>${r.demos.map((d,n)=>`<a href="${escapeAttr(d)}" target="_blank" rel="noopener">Open demo${r.demos.length>1?' '+(n+1):''} ↗</a>`).join(' ')}</div>`:''}
       ${r.error?`<div class="tk-sec"><label>Stopped by an error</label><p>${escapeHtml(r.error)}</p></div>`:''}
+      ${r.parent?'':tkRepeat(r)}
       <div class="tk-sec"><label>Steps${st?' ('+st.length+')':''}</label>${shown?`<ol>${shown.map(x=>`<li><time>${escapeHtml(vcAgo(x.t))}</time>${escapeHtml(x.text)}</li>`).join('')}</ol>${steps.length>5?`<button class="tk-link" data-all="${escapeAttr(r.id)}">${all?'Show the latest 5':'Show all '+steps.length}</button>`:''}`:'<p class="muted">Loading…</p>'}</div>
       <div class="tk-acts">${cvBoard&&cvBoard.items.some(i=>i.id===r.frame)?`<button data-go="${escapeAttr(r.frame)}" title="Show this task's frame on the board">Go to frame</button>`:'<span class="tk-gone">Its frame was deleted from the board</span>'}${!active&&!r.parent?`<button data-follow="${escapeAttr(r.id)}">Follow up</button>`:''}${active&&!r.parent?`<button data-steer="${escapeAttr(r.id)}">Redirect</button>`:''}${active?`<button class="stop" data-stop="${escapeAttr(r.id)}">Stop</button>`:''}</div>
     </div>`;}
@@ -5030,7 +5048,13 @@ $('#tkpList').addEventListener('click',async e=>{
   if(t.closest('.tk-body'))return;
   if((b=t.closest('[data-row]'))){const id=b.dataset.row;AG.tkOpen.has(id)?AG.tkOpen.delete(id):AG.tkOpen.add(id);tkpPaint();}
 });
-$('#tkpList').addEventListener('submit',async e=>{e.preventDefault();const f=e.target.closest('form[data-ans]'),inp=f&&f.querySelector('input');
+$('#tkpList').addEventListener('submit',async e=>{e.preventDefault();
+  const rf=e.target.closest('form[data-rep]');
+  if(rf){const btn=rf.querySelector('button');btn.disabled=true;
+    try{const j=await api('runs/'+rf.dataset.rep+'/repeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({every:rf.elements.every.value,at:rf.elements.at.value})});
+      if(j.ok)AG.reps=j.repeats;}catch(err){}
+    if(document.activeElement)document.activeElement.blur();tkpPaint();return;}
+  const f=e.target.closest('form[data-ans]'),inp=f&&f.querySelector('input');
   const text=inp&&inp.value.trim();if(!text)return;inp.disabled=true;
   try{await api('runs/'+f.dataset.ans+'/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});}catch(err){inp.disabled=false;return;}
   inp.blur();agPoll();});

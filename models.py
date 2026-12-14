@@ -52,13 +52,22 @@ def flag(name):
     return bool((load().get('flags') or {}).get(name))
 
 
+BUDGET = 600   # model calls one job may use before it is stopped (the Lead and every part together); 0 in Settings = no limit
+
+
+def budget():
+    """Model calls one job may use, as set in Settings; 0 = no limit."""
+    b = load().get('budget')
+    return BUDGET if b is None else b
+
+
 def public():
     """What the Settings card shows: the choice per job, and for each key only whether it is set and its last 4 characters."""
     s = load()
     return {'jobs': {j: s.get('jobs', {}).get(j) or {'provider': 'local', 'model': ''} for j in JOBS},
             'keys': {p: ('…' + k[-4:]) if k else '' for p, k in ((p, s.get('keys', {}).get(p)) for p in PROVIDERS)},
             'providers': {p: v['name'] for p, v in PROVIDERS.items()}, 'servers': s.get('servers') or [],
-            'flags': {f: bool((s.get('flags') or {}).get(f)) for f in FLAGS}}
+            'flags': {f: bool((s.get('flags') or {}).get(f)) for f in FLAGS}, 'budget': budget()}
 
 
 def save(change):
@@ -76,6 +85,8 @@ def save(change):
         for f, v in (change.get('flags') or {}).items():
             if f in FLAGS:
                 s.setdefault('flags', {})[f] = bool(v)
+        if isinstance(change.get('budget'), int) and not isinstance(change['budget'], bool):
+            s['budget'] = max(0, min(change['budget'], 100000))
         for p, k in (change.get('keys') or {}).items():
             if p in PROVIDERS:
                 if k is None:

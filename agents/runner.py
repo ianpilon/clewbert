@@ -1037,6 +1037,9 @@ class Runner:
             lines.append('Moved on the board: ' + '; '.join(grouped))
         elif REARRANGE.search(r['task']):
             lines.append('Moved on the board: nothing (no items were grouped or moved).')
+        rep = getattr(self, 'repeat_line', None) and self.repeat_line(r['id'])   # set by repeats.py
+        if rep:
+            lines.append(rep)
         if r['status'] in ENDED:
             lines.append(self.results_of(r))
         return '\n'.join(lines)
@@ -1054,6 +1057,9 @@ class Runner:
         for k in ('finished', 'stop', 'frame_gone', 'ended', 'told', 'seen', 'error', 'final_done', 'final_retry', 'gaps'):
             r.pop(k, None)
         r['msg_base'] = sum(1 for m in r['messages'] if m['role'] == 'assistant')   # a fresh allowance of steps and rounds
+        r.pop('budget_stop', None)
+        with self.lock:
+            r['budget_base'] = self.job_calls(r)   # and a fresh budget
         r['step_base'] = len(r['steps'])
         if str(text).startswith('The watchdog started you again'):   # a restart, not new work: it may write from the rounds it ran
             r.setdefault('watch_retry', time.time())
@@ -1179,7 +1185,7 @@ class Runner:
                         c['ended'] = c.get('ended') or int(time.time() * 1000)
                         self.step(c, 'Ran out of steps, but its check passed: counted as done')
                     self.save(c)
-                    if not c['check']['pass'] and not c.get('retry_of') and not self.about_blocked(p, c['task']):   # a blocked site will not open on a second try either
+                    if not c['check']['pass'] and not c.get('retry_of') and not self.root(p).get('budget_stop') and not self.about_blocked(p, c['task']):   # a blocked site will not open on a second try either
                         again.append(self.retry_part(p, c))
             self.crew_paint(p)
             if again:
@@ -1407,6 +1413,8 @@ class Runner:
             if r.get('stop'):
                 r['status'] = 'stopped'
                 break
+            if self.budget_check(r):
+                break
             if sum(1 for m in r['messages'] if m['role'] == 'assistant') - r.get('msg_base', 0) >= self.cap(r):
                 self.wrap_up(r)   # out of steps: one last turn to write down what it learned, so nothing is lost
                 r['status'] = 'unfinished'   # a Lead that looped to the limit got a green Done with nothing done (Oct 31)
@@ -1556,6 +1564,40 @@ class Runner:
             self.save(r)
         r.pop('stop', None)
         self.save(r)
+
+    def job_calls(self, top):
+        """Model calls a whole job has made: the Lead and every part."""
+        return sum(sum(1 for m in x['messages'] if m['role'] == 'assistant') + x.get('outside_calls', 0) for x in self.job_runs(top))
+
+    def budget_check(self, r):
+        """The job's budget (Settings): at four fifths every run is told once to finish with what it has; at the limit
+        the run writes down what it found and stops, and so does each other run of the job at its next step. A follow-up
+        from the person gives a fresh budget; the watchdog does not start a job stopped this way again. -> True = stopped."""
+        limit = models.budget()
+        if not limit:
+            return False
+        top = self.root(r)
+        with self.lock:
+            used = self.job_calls(top) - top.get('budget_base', 0)
+        if used < limit:
+            if used >= limit * .8 and not r.get('budget_told'):
+                r['budget_told'] = True
+                r['messages'].append({'role': 'user', 'content': 'This job has used %d of the %d model calls it may use. Put what you '
+                                      'have in your frame and finish now; do not start anything new.' % (used, limit)})
+            return False
+        first = not top.get('budget_stop')
+        top['budget_stop'] = True
+        self.wrap_up(r)
+        self.step(r, 'Stopped: the job used its budget of %d model calls' % limit)
+        r['status'] = 'unfinished'
+        if first:
+            self.save(top)
+            self.card(top, 'Stopped: this job used its budget of %d model calls (Settings: Job budget). What is in the frames is '
+                           'what was found so far. A follow-up gives it a fresh budget.' % limit, '#fef3c7')
+            for x in self.job_runs(top):   # a part waiting on an answer would hold the whole job open
+                if x is not r and x['status'] == 'waiting':
+                    self.stop(x['id'])
+        return True
 
     def cap(self, r):
         """Steps this run gets: a retry a few, a part that builds more than one that reads, a Lead the most."""

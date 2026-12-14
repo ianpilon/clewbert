@@ -504,6 +504,11 @@ WHAT THIS APP CAN DO (you control it through "show" and "view"; never say you ca
   put {"task": <its item number>, "text": "<what they want, in their words>"} in "follow_up" and say it is on it
   (the team when the task has teammates, else the agent).
   The same team carries on in the same frame. If they do not say which task, use the one that ended most recently.
+- "repeat": when the user asks for a task to run again on a timer ("do that every morning at 7", "run this every week",
+  "repeat it every hour", "stop repeating that"), put {"task": <its item number>, "every": "hour" or "day" or
+  "weekdays" or "week" or "off", "at": "<HH:MM, 24-hour, or empty when they gave no time>"} in "repeat". Each start is a
+  new job from the same task. The app says what it set, so keep "answer" short. If they do not say which task, use
+  the one started most recently. An agent task that repeats says so in its item ("Repeats: ...").
 - "steer": when the user gives DIRECTION to a task that is still running ("tell the lead to use the developer", "have them
   read the code instead", "tell the researcher to talk to the developer", "try another approach"), put
   {"task": <its item number>, "text": "<their direction>"} in "steer" and say the Lead is re-planning. Teammates cannot
@@ -548,7 +553,7 @@ WHAT THIS APP CAN DO (you control it through "show" and "view"; never say you ca
   with no such line has no record: say "There's no record for this one: it was added before October 31, 2026, when
   these records started." One the user added by hand: "You added it yourself on <the date>; no reason was recorded."
   Never guess why it was added.
-Reply with JSON only: {"answer": "<what to say: the first sentence answers their question; then at most three short sentences; any term from the cards they may not know (scoring gate, locked test, shell, syntax check, test suite, benchmark, CI, climb, branch) said in everyday words instead>", "sources": [<item numbers that answer the question, outlined for the user; not ones you mention only to rule them out>], "show": [<item numbers to show, or empty>], "view": null, "open": null, "task": null, "task_mode": "team", "agent_answer": null, "follow_up": null, "web_card": null, "open_item": null, "add_teammate": null, "steer": null, "move_card": null, "sort_frame": null, "undo_edit": null, "card": null}"""
+Reply with JSON only: {"answer": "<what to say: the first sentence answers their question; then at most three short sentences; any term from the cards they may not know (scoring gate, locked test, shell, syntax check, test suite, benchmark, CI, climb, branch) said in everyday words instead>", "sources": [<item numbers that answer the question, outlined for the user; not ones you mention only to rule them out>], "show": [<item numbers to show, or empty>], "view": null, "open": null, "task": null, "task_mode": "team", "agent_answer": null, "follow_up": null, "web_card": null, "open_item": null, "add_teammate": null, "steer": null, "move_card": null, "sort_frame": null, "undo_edit": null, "card": null, "repeat": null}"""
 
 
 # Asked to deselect or to take the outlines off. The orange outlines are the voice's own "these are what I am talking about" marks;
@@ -719,7 +724,7 @@ def ask_model(question, history, entries, scope, stable='', on_answer=None):
     return (str(out.get('answer') or out.get('_text') or '').strip(), out.get('sources') or [], out.get('show') or [], out.get('view'),
             out.get('open'), out.get('task'), out.get('agent_answer'), out.get('task_mode'), out.get('follow_up'),
             out.get('web_card'), out.get('add_teammate'), out.get('steer'), out.get('open_item'),
-            {k: out.get(k) for k in ('move_card', 'sort_frame', 'undo_edit', 'card')})
+            {k: out.get(k) for k in ('move_card', 'sort_frame', 'undo_edit', 'card', 'repeat')})
 
 
 BACKGROUND = {'conn': None}   # the brief reader's call in flight, cut when a question arrives
@@ -1167,6 +1172,15 @@ def which_task(given, entries, running=False):
     return e and {'run': e['run'], 'text': str(given['text']).strip()[:2000]}
 
 
+def which_repeat(given, entries):
+    """The model's {task: n, every, at} as {run, every, at}; without a usable number, the task started last."""
+    if not isinstance(given, dict) or given.get('every') not in ('hour', 'day', 'weekdays', 'week', 'off'):
+        return None
+    t = which_task({'task': given.get('task'), 'text': 'repeat'}, entries, running=True)
+    at = str(given.get('at') or '').strip()
+    return t and {'run': t['run'], 'every': given['every'], 'at': at if re.match(r'^([01]\d|2[0-3]):[0-5]\d$', at) else ''}
+
+
 LAST_ASK = [0.0]   # when a question last ran: the brief reader (briefs.py) waits while the user is asking
 
 
@@ -1274,7 +1288,8 @@ Decide WHERE their message needs to look.
 - boards: their boards and the app. A QUESTION about their boards, a topic, a person or an idea on them, their agents, tasks
   or teams; asking to show, open, find or move something on the canvas; a follow-up such as "tell me more"
   or "why" about the boards; one word or a name (it may be a search); yes, no or an answer when an agent is waiting
-  on them.%s
+  on them; setting a task that is already on the board to start again on a timer, or ending that ("repeat that job
+  every morning at 7", "run it every week", "stop repeating it"): that is a setting of the app, never a job.%s
 - team: a JOB: work whose result lands on the canvas, made from what is on the canvas. The test is where the result
   lands and what it is made from, not the size of the ask: "convert the selected card to a markdown file", "write this
   up as a post", "make a comparison table of these" are jobs even when one step does them (one agent then does that
@@ -1441,7 +1456,9 @@ INTENT_FIELDS = """ "want": "<what the user wants and why, in one or two plain s
             running after it ends.""") + """ A team CAN run an experiment among its own agents ('run it', 'simulate it', 'let the
             agents talk to each other and see what forms'): the Lead gives every teammate a turn, up to 8 teammates a
             round and 5 rounds, and each round reads what the rounds before wrote. That is never a cannot; only 'keep it
-            running for days' is ('keep running after the job ends'). """ + (BOX_CAN_INSTALL if BOX else """It cannot install or run an outside tool, skill or package (a Claude Code or Codex
+            running for days' is ('keep running after the job ends'). A job they want run again on a timer ('every
+            morning', 'every week') is never a cannot either: the job runs once now, and it can then be set to repeat
+            (they say 'repeat that every day at 7', or open Tasks, the job, Repeat this job). """ + (BOX_CAN_INSTALL if BOX else """It cannot install or run an outside tool, skill or package (a Claude Code or Codex
             skill, a GitHub project, an npm or pip package): its engineer's terminal has no internet; a team can only read
             about one and copy its idea by hand ('try Hill Climb' -> cannot: 'install or run Hill Climb itself').""") + """
             """ + (BOX_CAN_FILES if BOX else """It can make a Markdown (.md) file on the board, but not a PDF, a Word file or a
@@ -2379,6 +2396,7 @@ def _answer(question, history, boards, scope, reader, briefs=None, layout=None, 
             'agent_answer': which_answer(agent_answer, entries, waiting),
             'follow_up': which_task(follow_up, entries),
             'steer': which_task(steer, entries, running=True),
+            'repeat': which_repeat(edits.get('repeat'), entries),
             'open_item': {'board': opening[0]['board'], 'item': opening[0]['item']} if opening else None,
             'web_card': str(web_card).strip() if isinstance(web_card, str) and re.match(r'^(https?://)?[\w.-]+\.[a-z]{2,}', str(web_card).strip(), re.I) else None,
             'add_teammate': add_teammate if isinstance(add_teammate, dict) and str(add_teammate.get('name') or '').strip() and len(boards) == 1 else None,
