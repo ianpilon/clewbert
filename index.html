@@ -3145,7 +3145,10 @@ function cvUseTool(e){
     // also recolours the frames that are selected now
     const sel=(cvBoard?cvBoard.items:[]).filter(i=>cvSel.has(i.id)&&i.type==='area');
     if(!sel.length)return;sel.forEach(i=>{i.color=b.dataset.c;const f=$('#cvWorld').querySelector(`.cv-item[data-id="${i.id}"] .frame`);if(f)f.style.background=cvFrameBg(i.color);});cvSave();};
-  $('#cvNoteColors').onclick=e=>{const b=e.target.closest('.sw');if(!b)return;CV_NOTE.color=b.dataset.c;document.querySelectorAll('#cvNoteColors .sw').forEach(x=>x.classList.toggle('on',x===b));};
+  $('#cvNoteColors').onclick=e=>{const b=e.target.closest('.sw');if(!b)return;CV_NOTE.color=b.dataset.c;document.querySelectorAll('#cvNoteColors .sw').forEach(x=>x.classList.toggle('on',x===b));
+    // also recolours the sticky notes that are selected now (Ian, 2026-12-14)
+    const sel=(cvBoard?cvBoard.items:[]).filter(i=>cvSel.has(i.id)&&i.type==='note'&&i.color!=='none'&&!i.card);
+    if(!sel.length)return;sel.forEach(i=>{if(b.dataset.c)i.color=b.dataset.c;else delete i.color;});cvRender();cvGroupBox();cvSave();};
   $('#cvPenColors').onclick=e=>{const b=e.target.closest('.sw');if(!b)return;CV_PEN.color=b.dataset.c;document.querySelectorAll('#cvPenColors .sw').forEach(x=>x.classList.toggle('on',x===b));};
   $('#cvPenSizes').onclick=e=>{const b=e.target.closest('.sz');if(!b)return;CV_PEN.size=+b.dataset.s;document.querySelectorAll('#cvPenSizes .sz').forEach(x=>x.classList.toggle('on',x===b));};
   $('#cvEmojis').innerHTML=CV_EMOJIS.map(c=>`<button draggable="true" title="Click to add, or drag onto the board">${c}</button>`).join('');
