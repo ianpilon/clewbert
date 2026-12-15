@@ -136,6 +136,14 @@
   .menu .shr-said{color:var(--ink);font-weight:600}
   .menu .shr-row{display:flex;align-items:center;gap:6px;padding:0 0 0 10px}
   .menu .shr-row span{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* on the owner's board: who it is shared with (shareMark); a click opens Share this board */
+  .cv-shared{height:36px;padding:0 12px;font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px;max-width:38vw;text-align:left}
+  .cv-shared[hidden]{display:none}
+  .cv-shared::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:#2f9e5b}
+  .cv-shared span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  @media (max-width:760px){.cv-shared{position:fixed;left:10px;top:58px;max-width:calc(100vw - 20px);z-index:5}}
+  #guestBar{display:none}
+  .guest #guestBar{display:block;position:fixed;left:12px;bottom:12px;z-index:85;max-width:calc(100vw - 200px);padding:9px 13px;font-size:13px;line-height:1.35;text-align:left;color:var(--ink)}
   /* a guest looking at a shared board (GUEST in the script): no tools, no menus, nothing to edit */
   .guest #hbBtn,.guest #navToggle,.guest #spaceSelect,.guest #sb,.guest #agvHome,.guest #stgHome,.guest #micHome,.guest #newBoard,.guest #spaceNav,
   .guest #cvMenuBtn,.guest #cvMenu,.guest #cvTb,.guest .cv-fly,.guest #cvSaveState,.guest #cvLive,.guest #vc,.guest #cvEmpty,
@@ -1239,6 +1247,7 @@
 </div>
 
 <!-- Board list -->
+<div class="pill" id="guestBar"><b>View only.</b> You can look, but nothing can be edited or saved.</div>
 <div id="home">
   <div class="home-head">
     <button class="hb-btn" id="hbBtn" title="Menu" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg><i class="dot" hidden></i></button>
@@ -1278,7 +1287,7 @@
 <div class="cv" id="cv">
   <div class="cv-head">   <!-- floating pills over the board, no bar -->
     <div class="pill cv-crumb"><button class="cv-back" id="cvBack" title="Back to the boards">← All spaces</button><span class="cv-sep">/</span><input class="cv-title" id="cvTitle" spellcheck="false" title="Board name: click to rename"><span class="cv-save" id="cvSaveState"></span><span class="cv-follow" id="cvLive" hidden></span></div>
-    <div class="cv-right"><button class="pill pill-btn" id="cvMenuBtn" title="More">⋯</button></div>
+    <div class="cv-right"><button class="pill cv-shared" id="cvShared" hidden></button><button class="pill pill-btn" id="cvMenuBtn" title="More">⋯</button></div>
     <div class="pill cv-menu" id="cvMenu" hidden><button class="cv-mview" data-add="photo">Take a photo</button><button class="cv-mview" data-add="library">Upload from your photos</button><button class="cv-mview" data-add="link">Paste a link</button><button class="cv-mview" data-add="note">Sticky note</button><hr class="cv-mview"><button class="cv-mwait" id="cvMTasks" hidden>Waiting on you</button><hr class="cv-mview"><button id="cvShareBtn">Share this board</button><button class="cv-brief" id="cvBriefBtn">Board brief</button><button id="cvHistBtn">Download the history</button><button id="cvHelpBtn">Shortcuts and tips</button><button id="cvThemeBtn"></button><button id="cvStgBtn">Settings: models and keys</button></div>
     <div class="pill cv-help cv-why" id="cvWhy" hidden></div>
     <div class="cv-scrim" id="cvScrim" hidden></div>
@@ -1874,7 +1883,7 @@ async function openBoard(id){
   if(cvBoardId!==id)return;
   {const sp=spaceOf(cvBoard);$('#cvBack').textContent='← '+(GUEST?'Boards shared with you':sp?spaceName(sp):'All spaces');$('#cvBack').title=sp?'Back to '+spaceName(sp):'Back to all spaces';$('.cv-sep').hidden=false;}
   $('#cvTitle').value=cvBoard.name;document.title=cvBoard.name+' · Clewbert';
-  cvSaveState('');
+  cvSaveState('');shareMark();
   $('#home').hidden=true;$('#cv').classList.add('open');
   {const st=HOME.status[id];if(st&&st.state!=='working'&&st.state!=='waiting')delete HOME.status[id];}   // you are looking at it now: the card's "job done" goes
   api('boards/'+id+'/seen',{method:'POST'}).catch(()=>{});
@@ -5033,7 +5042,7 @@ async function shareOpen(note){
     const inp=m.querySelector('input'),err=m.querySelector('.merr');
     const put=async(list,said)=>{try{await api('shares/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({people:list})});}
       catch(e){err.textContent=e.status===422?'That does not look like an email address.':'Not saved. Try again.';return;}
-      shareOpen(said);};
+      shareMark();shareOpen(said);};
     const add=()=>{const v=inp.value.trim().toLowerCase();if(!v){inp.focus();return;}
       if(people.includes(v)){err.textContent='This board is already shared with that address.';return;}
       inp.blur();put([...people,v],'Shared with '+v+'. Now send them the link.');};
@@ -5044,6 +5053,14 @@ async function shareOpen(note){
   });
 }
 $('#cvShareBtn').onclick=e=>{e.stopPropagation();$('#cvMenu').hidden=true;shareOpen();};
+async function shareMark(){   // the label beside ⋯ on a board that is shared: with whom, and that they can only look
+  const id=cvBoardId,el=$('#cvShared');el.hidden=true;if(GUEST||!id)return;
+  let p=[];try{p=(await api('shares/'+id)).people||[];}catch(e){return;}
+  if(cvBoardId!==id||!p.length)return;
+  el.innerHTML=`<span>${escapeHtml(p.length===1?'Shared with '+p[0]:'Shared with '+p.length+' people')} · view only</span>`;
+  el.title=p.join(', ')+(p.length===1?' can':' can each')+' look at this board and cannot change it. Click to change who it is shared with.';el.hidden=false;
+}
+$('#cvShared').onclick=e=>{e.stopPropagation();shareOpen();};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#cvMenu,#cvMenuBtn,#cvHelp,#cvWhy,#menu')){$('#cvMenu').hidden=true;$('#cvHelp').hidden=true;$('#cvWhy').hidden=true;if(!CV_REC.on)$('#cvScrim').hidden=true;}});
 // every task on the board, grouped the way you act on them; a teammate's part sits under its Lead's task
 function tkpOpen(){sideClose('tkp');oeClose();$('#tkp').hidden=false;tkpPaint();viewMark();repsLoad();}
