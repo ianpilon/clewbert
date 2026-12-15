@@ -723,7 +723,7 @@ def ask_model(question, history, entries, scope, stable='', on_answer=None):
     for h in history[-3:]:
         msgs += [{'role': 'user', 'content': h['q']}, {'role': 'assistant', 'content': json.dumps({'answer': h['a'], **(h.get('did') or {})})}]
     msgs.append({'role': 'user', 'content': '%s\n\nBOARD ITEMS:\n%s\n\nQUESTION: %s' % (scope_line(scope), '\n\n'.join(lines), question)})
-    out = chat(msgs, 500, on_text=(lambda t: on_answer(*partial_answer(t))) if on_answer else None)
+    out = chat(msgs, 900, on_text=(lambda t: on_answer(*partial_answer(t))) if on_answer else None)   # 500 cut a reply that carried a long build request in "task" (2026-12-14)
     return (str(out.get('answer') or out.get('_text') or '').strip(), out.get('sources') or [], out.get('show') or [], out.get('view'),
             out.get('open'), out.get('task'), out.get('agent_answer'), out.get('task_mode'), out.get('follow_up'),
             out.get('web_card'), out.get('add_teammate'), out.get('steer'), out.get('open_item'),
@@ -892,7 +892,29 @@ def parse_json(text):
     try:
         return json.loads(body + ('"' if in_str else '') + ''.join(reversed(stack)))
     except ValueError:
-        return {'_text': text.strip()}
+        pass
+    # cut in the middle of a key or right after a comma ('..., "task": "...", "rep'): keep the pairs that are whole. A long
+    # build request was copied into "task", the reply ran out of room there, and the raw JSON was read out as the answer (2026-12-14)
+    cuts, depth, in_str, esc = [], 0, False, False
+    for n, ch in enumerate(body):
+        if in_str:
+            esc = not esc and ch == '\\'
+            if ch == '"' and not esc:
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in '{[':
+            depth += 1
+        elif ch in '}]':
+            depth -= 1
+        elif ch == ',' and depth == 1:
+            cuts.append(n)
+    for n in reversed(cuts):
+        try:
+            return json.loads(body[:n] + '}')
+        except ValueError:
+            pass
+    return {'_text': text.strip()}
 
 
 def scope_line(scope):
