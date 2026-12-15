@@ -39,6 +39,14 @@ def words(rec):
     return {'day': 'every day', 'weekdays': 'Monday to Friday', 'week': 'every week on ' + DAYS[rec.get('dow') or 0]}[rec['every']] + ' at ' + clock(rec['at'])
 
 
+def said(rp):
+    """{every, at} a job was asked with -> ', and start it again every day at 7:00 AM', for the offer."""
+    at = rp.get('at') or ''
+    if rp['every'] == 'hour' or len(at) != 5:
+        return ', and start it again every %s' % {'weekdays': 'weekday'}.get(rp['every'], rp['every'])
+    return ', and start it again ' + words(dict(rp, dow=datetime.date.today().weekday()))
+
+
 def when(t):
     """'today at 7:00 AM', 'tomorrow at 7:00 AM', 'on Tuesday, December 16 at 7:00 AM'."""
     d, today = datetime.datetime.fromtimestamp(t), datetime.date.today()

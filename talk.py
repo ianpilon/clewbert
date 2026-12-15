@@ -509,6 +509,9 @@ WHAT THIS APP CAN DO (you control it through "show" and "view"; never say you ca
   "weekdays" or "week" or "off", "at": "<HH:MM, 24-hour, or empty when they gave no time>"} in "repeat". Each start is a
   new job from the same task. The app says what it set, so keep "answer" short. If they do not say which task, use
   the one started most recently. An agent task that repeats says so in its item ("Repeats: ...").
+  When the timer is for NEW work you hand over in "task" in this same reply ("check the industry news every
+  weekday at 7"), leave the number out, {"task": null, "every": ..., "at": ...}, and write "task" as one run's work, without
+  the timer words: the app sets the timer when that job starts.
 - "steer": when the user gives DIRECTION to a task that is still running ("tell the lead to use the developer", "have them
   read the code instead", "tell the researcher to talk to the developer", "try another approach"), put
   {"task": <its item number>, "text": "<their direction>"} in "steer" and say the Lead is re-planning. Teammates cannot
@@ -1289,7 +1292,8 @@ Decide WHERE their message needs to look.
   or teams; asking to show, open, find or move something on the canvas; a follow-up such as "tell me more"
   or "why" about the boards; one word or a name (it may be a search); yes, no or an answer when an agent is waiting
   on them; setting a task that is already on the board to start again on a timer, or ending that ("repeat that job
-  every morning at 7", "run it every week", "stop repeating it"): that is a setting of the app, never a job.%s
+  every morning at 7", "run it every week", "stop repeating it"): that is a setting of the app, never a job. NEW work
+  asked for on a timer ("check the industry news every weekday at 7") is a job: team.%s
 - team: a JOB: work whose result lands on the canvas, made from what is on the canvas. The test is where the result
   lands and what it is made from, not the size of the ask: "convert the selected card to a markdown file", "write this
   up as a post", "make a comparison table of these" are jobs even when one step does them (one agent then does that
@@ -1459,8 +1463,8 @@ INTENT_FIELDS = """ "want": "<what the user wants and why, in one or two plain s
             agents talk to each other and see what forms'): the Lead gives every teammate a turn, up to 8 teammates a
             round and 5 rounds, and each round reads what the rounds before wrote. That is never a cannot; only 'keep it
             running for days' is ('keep running after the job ends'). A job they want run again on a timer ('every
-            morning', 'every week') is never a cannot either: the job runs once now, and it can then be set to repeat
-            (they say 'repeat that every day at 7', or open Tasks, the job, Repeat this job). """ + (BOX_CAN_INSTALL if BOX else """It cannot install or run an outside tool, skill or package (a Claude Code or Codex
+            morning', 'every week') is never a cannot either: the job runs once now and the app starts it again on its
+            timer (the "repeat" field). """ + (BOX_CAN_INSTALL if BOX else """It cannot install or run an outside tool, skill or package (a Claude Code or Codex
             skill, a GitHub project, an npm or pip package): its engineer's terminal has no internet; a team can only read
             about one and copy its idea by hand ('try Hill Climb' -> cannot: 'install or run Hill Climb itself').""") + """
             """ + (BOX_CAN_FILES if BOX else """It can make a Markdown (.md) file on the board, but not a PDF, a Word file or a
@@ -1913,6 +1917,10 @@ Reply with JSON only:
  "space_also": "<a second space that could fit just as well, or empty>",
  "new_space": "<only when no space fits: a short name for a new space, else empty>",
  "mode": "team" or "one" (one only when the user asks for a single agent),
+ "repeat": {"every": "hour" or "day" or "weekdays" or "week", "at": "<HH:MM, 24-hour, or empty when no time was given>"}
+           when the user asks for this new job on a timer ("check the news every weekday at 7", "every morning", "once a
+           week"); else null. The job then runs once now and the app starts it again on that timer: write task as ONE
+           run's work, without the timer words,
  "unsure": "<when the user's words could mean two materially different jobs and nothing here settles it, OR the task you
             would write says nothing about the result (a bare 'do', 'handle', 'deal with', 'sort out', 'look at' the item,
             with no deliverable): one spoken question that names the 2 or 3 likely jobs, under 160 characters ('Do you want
@@ -1953,6 +1961,9 @@ def team_plan(question, history, here, spaces_text, bid=None, selected_text=''):
     plan = {k: ' '.join(str(out.get(k) or '').split())[:600 if k == 'task' else 300 if k == 'why' else 80] for k in
             ('task', 'why', 'board_name', 'space', 'space_also', 'new_space', 'mode')}
     plan['offer'] = whole_sentences(' '.join(str(out.get('offer') or '').split()), 320)   # the user's answer in its own words, not a stock line (2026-11-13)
+    rp = out.get('repeat') if isinstance(out.get('repeat'), dict) else {}
+    if rp.get('every') in ('hour', 'day', 'weekdays', 'week'):   # a new job asked for on a timer: set when the job starts
+        plan['repeat'] = {'every': rp['every'], 'at': str(rp.get('at') or '').strip().zfill(5)[:5] if rp.get('at') else ''}
     plan['ask'] = ' '.join(question.split())[:1500]   # the user's words, unchanged, ride along with the rewording (a team worked from the rewording alone and missed the point, 2026-11-09)
     plan['intent'] = intent_of(out, question + ' ' + plan['task']) if out.get('deliver') else None
     opts = [' '.join(str(x).split())[:60] for x in (out.get('options') or []) if str(x).strip()][:3] if isinstance(out.get('options'), list) else []
@@ -2384,6 +2395,9 @@ def _answer(question, history, boards, scope, reader, briefs=None, layout=None, 
         got = outside(question, history, here, from_boards=said, bid=bid, spaces=spaces)
         said, extra = got['answer'], got['sources']
         both_proposal = got.get('proposal')
+    rp = edits.get('repeat') if isinstance(edits.get('repeat'), dict) else {}
+    new_repeat = ({'every': rp['every'], 'at': str(rp.get('at') or '').strip().zfill(5)[:5] if rp.get('at') else ''}
+                  if task and not rp.get('task') and rp.get('every') in ('hour', 'day', 'weekdays', 'week') else None)
     LAST_ASK[0] = time.time()
     reading = [briefs[b['id']] for b in boards if (briefs.get(b['id']) or {}).get('state') == 'reading']
     timing = {'route': int((t_route - t0) * 1000), 'search': int((t_search - t_route) * 1000), 'model': int((t_model - t_search) * 1000), 'after': int((time.time() - t_model) * 1000)}
@@ -2398,7 +2412,8 @@ def _answer(question, history, boards, scope, reader, briefs=None, layout=None, 
             'agent_answer': which_answer(agent_answer, entries, waiting),
             'follow_up': which_task(follow_up, entries),
             'steer': which_task(steer, entries, running=True),
-            'repeat': which_repeat(edits.get('repeat'), entries),
+            'repeat': None if new_repeat else which_repeat(edits.get('repeat'), entries),
+            'task_repeat': new_repeat,   # the new job in 'task' was asked for on a timer: set when it starts
             'open_item': {'board': opening[0]['board'], 'item': opening[0]['item']} if opening else None,
             'web_card': str(web_card).strip() if isinstance(web_card, str) and re.match(r'^(https?://)?[\w.-]+\.[a-z]{2,}', str(web_card).strip(), re.I) else None,
             'add_teammate': add_teammate if isinstance(add_teammate, dict) and str(add_teammate.get('name') or '').strip() and len(boards) == 1 else None,

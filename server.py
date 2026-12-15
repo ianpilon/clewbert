@@ -1746,6 +1746,7 @@ class Handler(BaseHTTPRequestHandler):
                     result['answer'] = NOT_MOVED + " Tell me which card and where it should go, and I'll move it."
 
                 task, mode = result.pop('task', None), result.pop('task_mode', 'team')
+                task_repeat = result.pop('task_repeat', None)
                 # a team offer already waits and this was a question about it ("why did you say that?"): the answer is
                 # the answer and the offer stands. The model handed the same job back as a task, and its spoken
                 # explanation was replaced on screen by a bare "Want me to start a team...?" (2026-11-19)
@@ -1754,7 +1755,7 @@ class Handler(BaseHTTPRequestHandler):
                 if task and req.get('board') and not asked_about_offer:   # "have the team / an agent ...": asked first, like any team job
                     sel, about = task_items(boards[0], [{'board': boards[0]['id'], 'item': x} for x in picked] or result.get('sources') or [],
                                             read_talk(talk_id)['turns'])
-                    pend = propose_team({'task': task + about, 'mode': mode, 'explicit': True, 'n_selected': len(picked)}, boards[0], None,
+                    pend = propose_team({'task': task + about, 'mode': mode, 'explicit': True, 'n_selected': len(picked), 'repeat': task_repeat}, boards[0], None,
                                         list(spaces.values()), sel)
                     if pend:
                         pend['asked'] = question
@@ -2643,7 +2644,9 @@ def propose_team(plan, here_board, here_space, spaces, sel=None):
     who = 'an agent' if mode == 'one' else 'a team'
     lead = ('' if plan.get('explicit') or plan.get('offer') else "That's a bigger job: %s. " % plan['why'].rstrip('.') if plan.get('why')
             else "That's a bigger job. ")   # the user did not ask for a team: say why one is offered (the offer says it in its own words)
-    a = {'kind': 'team', 'task': task, 'mode': mode, 'sel': list(sel or []), 'intent': plan.get('intent'), 'ask': plan.get('ask')}
+    a = {'kind': 'team', 'task': task, 'mode': mode, 'sel': list(sel or []), 'intent': plan.get('intent'), 'ask': plan.get('ask'),
+         'repeat': plan.get('repeat')}
+    again = repeats.said(plan['repeat']) if plan.get('repeat') else ''   # ', and start it again every day at 7:00 AM'
     it = plan.get('intent') or {}
     offer = str(plan.get('offer') or '').strip()
     played = False
@@ -2676,12 +2679,19 @@ def propose_team(plan, here_board, here_space, spaces, sel=None):
         a['board'] = here_board['id']
         n = plan.get('n_selected') or 0   # what the user selected (the team also gets the cards stacked with them)
         on = 'the %d selected item%s' % (n, '' if n == 1 else 's') if n else 'it'
-        say = '%s%s start %s on %s and put its work on this board?' % (lead, 'Did I get that right, and should I' if played else 'Want me to', who, on)
+        say = '%s%s start %s on %s and put its work on this board%s?' % (lead, 'Did I get that right, and should I' if played else 'Want me to', who, on, again)
     else:
         name = ' '.join(str(plan.get('board_name') or 'Team work').split())[:80]
         a.update(new_board=name)   # a new board for a job always lands in Agent boards (2026-11-05): drag it out to keep it
-        say = '%s%s start %s on it, on a new board called "%s" in Agent boards?' % (lead, 'Did I get that right, and should I' if played else 'Want me to', who, name)
+        say = '%s%s start %s on it, on a new board called "%s" in Agent boards%s?' % (lead, 'Did I get that right, and should I' if played else 'Want me to', who, name, again)
     return {'id': secrets.token_hex(4), 'say': say, 'action': a, 't': time.time(), 'raw': dict(plan, kind='team')}
+
+
+def timer(a, r):
+    """A job asked for on a timer gets its timer when it starts. -> the sentence that says so, or ''."""
+    rp = a.get('repeat')
+    said = rp and REPEATS.set(r['id'], rp['every'], rp.get('at') or '')
+    return ' ' + said.replace('Set. That job now starts', 'It starts') if said else ''
 
 
 def run_team(a):
@@ -2704,11 +2714,11 @@ def run_team(a):
             write_json(board_path(board['id']), board)
         r = RUNNER.start(board['id'], a['task'], [], None, a['mode'], intent=a.get('intent'), ask=a.get('ask'))
         where = next((x['name'] for x in read_spaces()['spaces'] if x['id'] == space), None)
-        return ('Started. %s working on the new board "%s"%s. I\'ll tell you when it\'s done or needs you.'
-                % ('The team is' if a['mode'] == 'team' else 'An agent is', a['new_board'], ' in %s' % where if where else ''),
+        return ('Started. %s working on the new board "%s"%s. I\'ll tell you when it\'s done or needs you.%s'
+                % ('The team is' if a['mode'] == 'team' else 'An agent is', a['new_board'], ' in %s' % where if where else '', timer(a, r)),
                 {'open': {'board': board['id']}})
     r = RUNNER.start(a['board'], a['task'], a.get('sel') or [], None, a['mode'], intent=a.get('intent'), ask=a.get('ask'))
-    return ('Started. %s working on it here. I\'ll tell you when it\'s done or needs you.' % ('The team is' if a['mode'] == 'team' else 'An agent is'),
+    return ('Started. %s working on it here. I\'ll tell you when it\'s done or needs you.%s' % ('The team is' if a['mode'] == 'team' else 'An agent is', timer(a, r)),
             {'started': {'run': r['id'], 'frame': r['frame']}})
 
 
