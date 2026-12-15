@@ -35,6 +35,7 @@ except ImportError:
     push = None
 import router
 import repeats
+import shares
 import skills as skillbook   # the Upskill store (a profile's skill counts are called skills)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tools'))
 import miro_import
@@ -376,6 +377,9 @@ threading.Thread(target=FINDER.fresh, daemon=True).start()   # the first search 
 
 def board_path(bid):
     return os.path.join(BOARDS, bid + '.json')
+
+
+SHARES = shares.Shares(DATA, board_path)   # which boards are shared with whom, to look at only (shares.py)
 
 
 # ---------- link previews: read from the page's own tags, here (no outside service, no daily limit) ----------
@@ -827,11 +831,88 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_one(self, fn):
         try:
-            fn(self.parts())
+            parts = self.parts()
+            if parts[:1] == ['shared']:   # a shared board, for the person it is shared with: read-only, its own short list of routes
+                return self.shared(parts[1:])
+            if self.stray_guest():
+                return self.reply(403, {'error': 'this address is not shared with you'})
+            fn(parts)
         except OverflowError:
             self.reply(413, {'error': 'too large'})
         except (ValueError, KeyError, TypeError):
             self.reply(400, {'error': 'bad request'})
+
+    def caller(self):
+        """-> (email, owner) of whoever asks for a shared page, or (None, False) when the sign-in does not hold.
+        Through Cloudflare every request carries an Access token: its signature is checked, never just read. A request
+        that did not come through Cloudflare is this machine itself (the server listens on 127.0.0.1 only): the owner."""
+        tok = self.headers.get('Cf-Access-Jwt-Assertion')
+        if not tok:
+            if any(self.headers.get(h) for h in ('Cf-Ray', 'Cf-Connecting-Ip', 'X-Forwarded-For')):
+                return None, False
+            return 'owner', True
+        claims = talk.access_claims(tok, SHARES.auds() + [talk.ACCESS_AUD])
+        email = str((claims or {}).get('email') or '').strip().lower()
+        return (email, email in SHARES.owners()) if email else (None, False)
+
+    def stray_guest(self):
+        """A guest's sign-in on an address outside /shared/. Cloudflare already stops this; the answer here is no as well."""
+        tok = self.headers.get('Cf-Access-Jwt-Assertion')
+        if not tok:
+            return False
+        try:
+            email = str(json.loads(talk._b64u(tok.split('.')[1])).get('email') or '').strip().lower()
+        except (ValueError, IndexError, AttributeError):
+            return False
+        return bool(email) and email in SHARES.guests() and email not in SHARES.owners()
+
+    def shared(self, sub):
+        """Everything a guest can reach. Looking only: no route here writes, runs a model, or reads a board that is not
+        shared with the signed-in person. Anything not listed is a 404."""
+        if self.command not in ('GET', 'HEAD'):
+            return self.reply(403, {'error': 'a shared board can be looked at, not changed'})
+        email, owner = self.caller()
+        if not email:
+            return self.reply(401, b'<!doctype html><meta charset="utf-8"><title>Not signed in</title><body style="font:16px system-ui;max-width:520px;margin:15vh auto;padding:0 16px"><h2>Your sign-in was not recognised</h2><p>Reload this page to sign in again.</p>', 'text/html; charset=utf-8', {'Cache-Control': 'no-store'})
+        if not owner and not SHARES.boards_for(email):   # signed in, but nothing is shared with this address: one plain page, nothing of the app
+            if sub not in ([], ['index.html']):
+                return self.reply(404, {'error': 'not found'}, headers={'Cache-Control': 'no-store'})
+            page = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nothing is shared with you</title>'
+                    '<body style="font:16px/1.5 system-ui;max-width:520px;margin:15vh auto;padding:0 16px"><h2>No board is shared with %s right now</h2>'
+                    '<p>If you were sent a link, the board was shared with a different email address, or sharing was stopped.</p>'
+                    '<p><a href="/cdn-cgi/access/logout">Sign in with a different email address</a></p>' % html.escape(email))
+            return self.reply(200, page.encode(), 'text/html; charset=utf-8', {'Cache-Control': 'no-store'})
+        ok = lambda bid: SHARES.can(email, bid, owner)
+        if not sub and not self.path.split('?')[0].endswith('/'):   # /shared -> /shared/: the page asks for everything beside itself
+            return self.reply(302, b'', 'text/plain', {'Location': '/shared/', 'Cache-Control': 'no-store'})
+        if sub in ([], ['index.html']) or (len(sub) == 2 and sub[0] in ('icons', 'textures', 'fonts')) or sub == ['manifest.webmanifest']:
+            return self.get(sub)   # the page itself and its fonts and pictures: nothing of anyone's boards
+        if sub == ['api', 'spaces']:
+            return self.reply(200, {'spaces': []})
+        if sub == ['api', 'boards']:
+            return self.reply(200, [dict(c, space=None) for c in board_cards() if ok(c['id'])], headers={'Cache-Control': 'no-store'})
+        if sub == ['api', 'previews']:
+            ids = (urllib.parse.parse_qs(self.path.partition('?')[2]).get('ids') or [''])[0].split(',')[:40]
+            out = {}
+            for bid in ids:
+                if BOARD_ID.match(bid) and ok(bid):
+                    try:
+                        out[bid] = light(read_board(bid))['items']
+                    except (OSError, ValueError):
+                        pass
+            return self.reply(200, out, headers={'Cache-Control': 'no-store'})
+        if len(sub) == 3 and sub[:2] == ['api', 'boards'] and BOARD_ID.match(sub[2]) and ok(sub[2]):
+            try:
+                return self.reply(200, dict(read_board(sub[2]), space=None), headers={'Cache-Control': 'no-store'})
+            except (OSError, ValueError):
+                return self.reply(404, {'error': 'no such board'})
+        if len(sub) == 3 and sub[:2] == ['api', 'boardshots'] and sub[2].endswith('.jpg'):
+            bid = re.sub(r'-dark$', '', sub[2][:-4])
+            if BOARD_ID.match(bid) and ok(bid):
+                return self.get(sub)
+        if len(sub) == 3 and sub[0] == 'api' and sub[1] in ('images', 'thumbs', 'files', 'clips', 'view') and SHARES.holds(email, sub[2], owner):
+            return self.get(sub)   # a picture or file that is on a board shared with this person
+        return self.reply(404, {'error': 'not found'}, headers={'Cache-Control': 'no-store'})
 
     def do_GET(self):
         self.handle_one(self.get)
@@ -875,6 +956,8 @@ class Handler(BaseHTTPRequestHandler):
                 (LIVE.get(bid) or {}).pop(q, None)
 
     def get(self, parts):
+        if len(parts) == 3 and parts[:2] == ['api', 'shares'] and BOARD_ID.match(parts[2]):   # who this board is shared with (shares.py)
+            return self.reply(200, {'people': SHARES.people(parts[2])}, headers={'Cache-Control': 'no-store'})
         if parts in ([], ['index.html']):
             with open(os.path.join(HERE, 'index.html'), 'rb') as f:
                 return self.reply(200, f.read(), 'text/html; charset=utf-8', {'Cache-Control': 'no-cache'})
@@ -1889,6 +1972,17 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {'error': 'not found'})
 
     def put(self, parts):
+        if len(parts) == 3 and parts[:2] == ['api', 'shares'] and BOARD_ID.match(parts[2]):
+            if not os.path.exists(board_path(parts[2])):
+                return self.reply(404, {'error': 'no such board'})
+            req = json.loads(self.read_body() or b'{}')
+            people = req.get('people')
+            if not isinstance(people, list):
+                return self.reply(400, {'error': 'bad request'})
+            try:
+                return self.reply(200, {'people': SHARES.set(parts[2], people)})
+            except ValueError as e:
+                return self.reply(422, {'error': 'not an email address', 'which': str(e)})
         if len(parts) == 3 and parts[:2] == ['api', 'uploads'] and UPLOAD_ID.match(parts[2]):
             part = os.path.join(UPLOADS, parts[2])
             if not os.path.exists(part):

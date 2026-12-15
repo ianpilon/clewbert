@@ -130,6 +130,19 @@
   .menu .mlink .go:hover{background:var(--primary)}
   .menu .merr{font-size:12px;color:var(--red);padding:0 10px 4px}
   .menu .merr:empty{display:none}
+  .menu.shr{max-width:320px;width:320px}
+  .menu .shr-note{font-size:12px;line-height:1.4;color:var(--muted);padding:2px 10px 6px;text-align:left}
+  .menu .shr-note:empty{display:none}
+  .menu .shr-said{color:var(--ink);font-weight:600}
+  .menu .shr-row{display:flex;align-items:center;gap:6px;padding:0 0 0 10px}
+  .menu .shr-row span{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* a guest looking at a shared board (GUEST in the script): no tools, no menus, nothing to edit */
+  .guest #hbBtn,.guest #navToggle,.guest #spaceSelect,.guest #sb,.guest #agvHome,.guest #stgHome,.guest #micHome,.guest #newBoard,.guest #spaceNav,
+  .guest #cvMenuBtn,.guest #cvMenu,.guest #cvTb,.guest .cv-fly,.guest #cvSaveState,.guest #cvLive,.guest #vc,.guest #cvEmpty,
+  .guest .cv-item .cv-more,.guest .cv-item .rsz,.guest .bcard .bmore{display:none!important}
+  .guest #cvTitle{pointer-events:none}
+  .guest .cv-item,.guest .cv-area .ftitle,.guest .cv-area .fedge{cursor:inherit}
+  .guest .cv-stage{cursor:grab}.guest .cv-stage.panning{cursor:grabbing}
   .bmore{position:absolute;right:10px;bottom:12px;width:28px;height:28px;border-radius:7px;border:1px solid transparent;background:none;color:var(--muted);font-size:16px;line-height:1;padding:0}
   .bmore:hover{border-color:var(--border);background:var(--soft);color:var(--ink)}
   .bcard .bmeta{padding-right:44px}
@@ -1266,7 +1279,7 @@
   <div class="cv-head">   <!-- floating pills over the board, no bar -->
     <div class="pill cv-crumb"><button class="cv-back" id="cvBack" title="Back to the boards">← All spaces</button><span class="cv-sep">/</span><input class="cv-title" id="cvTitle" spellcheck="false" title="Board name: click to rename"><span class="cv-save" id="cvSaveState"></span><span class="cv-follow" id="cvLive" hidden></span></div>
     <div class="cv-right"><button class="pill pill-btn" id="cvMenuBtn" title="More">⋯</button></div>
-    <div class="pill cv-menu" id="cvMenu" hidden><button class="cv-mview" data-add="photo">Take a photo</button><button class="cv-mview" data-add="library">Upload from your photos</button><button class="cv-mview" data-add="link">Paste a link</button><button class="cv-mview" data-add="note">Sticky note</button><hr class="cv-mview"><button class="cv-mwait" id="cvMTasks" hidden>Waiting on you</button><hr class="cv-mview"><button class="cv-brief" id="cvBriefBtn">Board brief</button><button id="cvHistBtn">Download the history</button><button id="cvHelpBtn">Shortcuts and tips</button><button id="cvThemeBtn"></button><button id="cvStgBtn">Settings: models and keys</button></div>
+    <div class="pill cv-menu" id="cvMenu" hidden><button class="cv-mview" data-add="photo">Take a photo</button><button class="cv-mview" data-add="library">Upload from your photos</button><button class="cv-mview" data-add="link">Paste a link</button><button class="cv-mview" data-add="note">Sticky note</button><hr class="cv-mview"><button class="cv-mwait" id="cvMTasks" hidden>Waiting on you</button><hr class="cv-mview"><button id="cvShareBtn">Share this board</button><button class="cv-brief" id="cvBriefBtn">Board brief</button><button id="cvHistBtn">Download the history</button><button id="cvHelpBtn">Shortcuts and tips</button><button id="cvThemeBtn"></button><button id="cvStgBtn">Settings: models and keys</button></div>
     <div class="pill cv-help cv-why" id="cvWhy" hidden></div>
     <div class="cv-scrim" id="cvScrim" hidden></div>
     <div class="pill cv-help cv-rec" id="cvRec" hidden></div>
@@ -1376,6 +1389,17 @@
 
 <script>
 const $=s=>document.querySelector(s);
+/* A shared board, for the person it is shared with (2026-12-15): this same page at /shared/, to look at only.
+   The server is the wall (server.py Handler.shared answers a guest a few read-only routes and nothing else); here the
+   page only stops asking for what a guest never gets, hides the tools, and turns every press into moving the view. */
+const GUEST=/^\/shared(\/|$)/.test(location.pathname);
+if(GUEST){
+  document.documentElement.classList.add('guest');
+  const real=window.fetch.bind(window),ok=/^\/shared\/api\/(spaces|boards|previews|boards\/[a-z0-9]{6,40}|(images|thumbs|files|clips|boardshots)\/[^\/]+)$/;
+  window.fetch=(u,o={})=>{let p='';try{const a=new URL(typeof u==='string'?u:u.url,location.href);p=a.origin===location.origin?a.pathname:'';}catch(e){}
+    if(String((o&&o.method)||'GET').toUpperCase()!=='GET'||!ok.test(p))return Promise.resolve(new Response('{}',{status:403,headers:{'Content-Type':'application/json'}}));
+    return real(u,o);};
+}
 function cvFileHref(it){return String(it.src||'')+(/\.html?$/i.test(String(it.src||''))?'?page':'');}   // a web page opens at an address the browser never cached as plain text (2026-11-05)
 function cvAppLink(u){u=String(u||'').trim();return /^[a-z][a-z0-9+.-]*:\/\//i.test(u)&&!/^(https?|javascript|data|vbscript|file|blob|about|chrome[\w-]*):/i.test(u);}   // a link that opens an app on this computer (opengranola://...), not a web page
 function cvTarget(u){return cvAppLink(u)?'':'target="_blank" ';}   // api/... = a file kept by this app (a PDF on the board)
@@ -1445,7 +1469,7 @@ let cvSaving=false, cvSaveTimer=null;
 function cvSaveState(s){const el=$('#cvSaveState');el.classList.toggle('error',s==='error'||s==='gone'||s==='upload'||s==='toolarge'||s==='paused');
   el.textContent=s==='saving'?'Saving…':s==='saved'?'Saved':s==='error'?'Not saved. Retrying. Reload the page if this stays.':s==='image'?'Screenshot not saved. Try pasting it again.':s==='upload'?'File not uploaded. Try dropping it again.':s==='paused'?'Upload paused: the connection dropped. Tap the card to resume.':s==='toolarge'?'File not uploaded: files can be up to 4 GB.':s==='gone'?'Not saved: this board was deleted.':'';}
 function cvSave(now){
-  if(!cvBoard)return;
+  if(!cvBoard||GUEST)return;
   cvHistNote();
   cvDirty.set(cvBoardId,cvBoard);cvSaveState('saving');
   clearTimeout(cvSaveTimer);cvSaveTimer=setTimeout(cvFlush,now?0:600);
@@ -1533,8 +1557,8 @@ function homePaint(){
   const grid=$('#boardGrid'),boards=HOME.boards;
   if(HOME.space&&!['unsorted','recent','archived'].includes(HOME.space)&&!HOME.spaces.some(x=>x.id===HOME.space)){location.hash='';return;}   // deleted space
   HOME.drawn=HOME.space+boards.map(b=>b.id+':'+b.updated+':'+b.space+':'+b.name+(b.archived?':a':'')).join('|')+'#'+HOME.spaces.map(x=>x.id+x.name+(x.archived?'a':'')).join();
-  const title=HOME.space?spaceName(HOME.space):'All spaces';
-  $('#homeTitle').textContent=title;document.title=(HOME.space?title+' · ':'')+'Clewbert';
+  const title=GUEST?'Boards shared with you':HOME.space?spaceName(HOME.space):'All spaces';
+  $('#homeTitle').textContent=title;document.title=(HOME.space||GUEST?title+' · ':'')+'Clewbert';
   $('#micHome').title='Talk to your assistant';
   renderSpaces();vcTitle();
   const subs=HOME.space&&!['unsorted','recent','archived'].includes(HOME.space)?subsOf(HOME.space):[];
@@ -1553,7 +1577,7 @@ function homePaint(){
     card.addEventListener('drop',e=>{e.preventDefault();card.classList.remove('drop');const bid=e.dataTransfer.getData('text/x-board');if(bid)moveBoard(bid,x.id);});
     return card;};
   const boardCard=b=>{
-    const card=document.createElement('a');card.className='bcard';card.href='#'+b.id;card.draggable=true;   // a real link: Command-click, middle click and the right-click menu open the board in a new tab (2026-12-14)
+    const card=document.createElement('a');card.className='bcard';card.href='#'+b.id;card.draggable=!GUEST;   // a real link: Command-click, middle click and the right-click menu open the board in a new tab (2026-12-14)
     const n=b.count??b.items.length,sp=spaceOf(b)&&spaceOf(b)!==HOME.space?' · '+escapeHtml(spaceName(spaceOf(b))):'';   // in a parent space or on the top level: which space it is in
     const by=homePill(b);
     card.innerHTML=`<div class="cvprev">${n?`<img class="cvprev-shot" alt="" loading="lazy" decoding="async" src="api/boardshots/${b.id}${cvShotDark()}.jpg?u=${b.updated}&v=${CV_SHOT_V}">`:''}<div class="cvprev-inner"></div><span class="cvprev-badge"></span>${by}</div>
@@ -1576,9 +1600,10 @@ function homePaint(){
   if(!HOME.space){   // the top level is the spaces (2026-11-05): what you touched last, what the agents made, then one tile per space
     const live=boards.filter(b=>!boardArchived(b)),newest=(a,b)=>(b.updated||0)-(a.updated||0);
     const tops=HOME.spaces.filter(x=>!x.parent&&!x.archived),loose=live.filter(b=>!spaceOf(b)).sort(newest);
+    if(GUEST&&!live.length){grid.innerHTML='<div class="home-empty">No board is shared with you right now.</div>';return;}
     if(!live.length&&!tops.length){grid.innerHTML='<div class="home-empty">No boards yet.<br>Click <b>New board</b> to start one.</div>';return;}
     tops.forEach(x=>grid.appendChild(spaceTile(x,'Space')));   // All spaces shows the spaces, nothing else; Recent is its own view in the list   // the agents' boards are a space of their own, Agent boards (2026-11-05)
-    if(loose.length){heading('Boards in no space');loose.forEach(boardCard);}
+    if(loose.length){if(!GUEST)heading('Boards in no space');loose.forEach(boardCard);}
     return;
   }
   subs.forEach(x=>grid.appendChild(spaceTile(x,'Sub-space')));
@@ -1634,7 +1659,7 @@ function renderSpaces(){
     +(spaceTree().some(x=>spaceArchived(x.id))||count('archived')?'<optgroup label="Archived">'+spaceTree().filter(x=>spaceArchived(x.id)).map(opt).join('')+(count('archived')?`<option value="archived">Archived boards (${count('archived')})</option>`:'')+'</optgroup>':'')
     +'<option value="+">+ New space…</option>';
   sel.value=HOME.space||'';
-  $('#hbTitle').textContent=HOME.space?spaceName(HOME.space)||'Boards':'All spaces';
+  $('#hbTitle').textContent=GUEST?'Boards shared with you':HOME.space?spaceName(HOME.space)||'Boards':'All spaces';
 }
 function spaceInput(placeholder,value,done,anchor){
   const inp=document.createElement('input');inp.className='sp-input';inp.placeholder=placeholder;inp.value=value||'';inp.maxLength=80;
@@ -1842,18 +1867,19 @@ async function openBoard(id){
   cvSel=new Set();
   // retry link previews that never landed (interrupted fetch) — max 3 attempts each
   // (an agent's link cards stay compact: its layout counts on their size)
-  cvBoard.items.forEach(i=>{if(i.type==='link'&&!i.unfurl&&!i.agent&&(i.tries||0)<3){i.tries=(i.tries||0)+1;i.pending=true;cvUnfurl(id,i.id,i.url);}});
+  if(!GUEST)cvBoard.items.forEach(i=>{if(i.type==='link'&&!i.unfurl&&!i.agent&&!cvAppLink(i.url)&&(i.tries||0)<3){i.tries=(i.tries||0)+1;i.pending=true;cvUnfurl(id,i.id,i.url);}});
   VC.hl=new Set();
   cvBoard.items.forEach(i=>{if(i.agent)agSeen(id).add(i.id);});AG.runs=[];
   if(!HOME.spaces.length)await loadSpaces();
   if(cvBoardId!==id)return;
-  {const sp=spaceOf(cvBoard);$('#cvBack').textContent='← '+(sp?spaceName(sp):'All spaces');$('#cvBack').title=sp?'Back to '+spaceName(sp):'Back to all spaces';$('.cv-sep').hidden=false;}
+  {const sp=spaceOf(cvBoard);$('#cvBack').textContent='← '+(GUEST?'Boards shared with you':sp?spaceName(sp):'All spaces');$('#cvBack').title=sp?'Back to '+spaceName(sp):'Back to all spaces';$('.cv-sep').hidden=false;}
   $('#cvTitle').value=cvBoard.name;document.title=cvBoard.name+' · Clewbert';
   cvSaveState('');
   $('#home').hidden=true;$('#cv').classList.add('open');
   {const st=HOME.status[id];if(st&&st.state!=='working'&&st.state!=='waiting')delete HOME.status[id];}   // you are looking at it now: the card's "job done" goes
   api('boards/'+id+'/seen',{method:'POST'}).catch(()=>{});
   cvRender();cvHistReset();
+  if(GUEST)setTimeout(()=>{if(cvBoardId===id)$('#cvFit').click();},0);   // a guest starts with the whole board in view, not where the owner last looked
   if(cvFocusTitle){cvFocusTitle=false;$('#cvTitle').focus();$('#cvTitle').select();}
   if(VC.openBrief){VC.openBrief=false;bpOpen();}else if(BP.open)bpLoad();
   if(VC.focus){const f=VC.focus,c=VC.close;VC.focus=null;VC.close=false;vcFocus(f,c);}
@@ -1903,6 +1929,7 @@ document.addEventListener('keydown',e=>{
    copy you last touched is in control: the others show "Following your phone" and flush anything unsaved first, so an
    older copy never writes over newer work. Each copy keeps its own view (where it is panned and zoomed). */
 function liveOpen(id){
+  if(GUEST)return;
   liveClose();CV_LIVE.board=id;CV_LIVE.opened=false;
   const es=new EventSource('api/live/'+id+'?client='+CV_LIVE.client);CV_LIVE.es=es;
   es.onopen=()=>{if(CV_LIVE.opened)liveRefresh();CV_LIVE.opened=true;};   // back after a dropped connection: catch up
@@ -4989,6 +5016,34 @@ $('#cvMenuBtn').onclick=e=>{e.stopPropagation();$('#cvHelp').hidden=true;viewMar
 $('#cvStgBtn').onclick=e=>{e.stopPropagation();$('#cvMenu').hidden=true;stgOpen();};
 $('#cvHistBtn').onclick=e=>{e.stopPropagation();cvHistoryDownload();};
 $('#cvHelpBtn').onclick=e=>{e.stopPropagation();$('#cvMenu').hidden=true;$('#cvHelp').hidden=false;};
+/* Share this board: the people who may open it at /shared/ and look at it. They sign in with a one-time code sent to
+   their email address; the server shows them this board and nothing else (shares.py). */
+async function shareOpen(note){
+  const id=cvBoardId;if(!id)return;
+  let people=[];try{people=(await api('shares/'+id)).people||[];}catch(e){note='Could not read who this board is shared with. Try again.';}
+  if(cvBoardId!==id)return;
+  const link=location.origin+'/shared/#'+id;
+  menuOpen($('#cvMenuBtn'),`<div class="mh">Share this board</div>
+    <div class="shr-note">People you add can open this board and look at it. They cannot change it, and they cannot see any other board.</div>
+    ${people.length?people.map(p=>`<div class="shr-row"><span title="${escapeAttr(p)}">${escapeHtml(p)}</span><button class="danger" data-rm="${escapeAttr(p)}">Stop sharing</button></div>`).join(''):'<div class="shr-note shr-none">Not shared with anyone yet.</div>'}
+    <div class="mlink"><input type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Their email address"><button class="go">Share</button></div>
+    <div class="merr"></div><div class="shr-note shr-said">${escapeHtml(note||'')}</div>
+    ${people.length?'<hr><button data-copy>Copy the link to send them</button><div class="shr-note">They open the link and sign in with a one-time code sent to their email address.</div>':''}`,m=>{
+    m.classList.add('shr');
+    const inp=m.querySelector('input'),err=m.querySelector('.merr');
+    const put=async(list,said)=>{try{await api('shares/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({people:list})});}
+      catch(e){err.textContent=e.status===422?'That does not look like an email address.':'Not saved. Try again.';return;}
+      shareOpen(said);};
+    const add=()=>{const v=inp.value.trim().toLowerCase();if(!v){inp.focus();return;}
+      if(people.includes(v)){err.textContent='This board is already shared with that address.';return;}
+      inp.blur();put([...people,v],'Shared with '+v+'. Now send them the link.');};
+    m.querySelector('.go').onclick=add;inp.addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.key==='Enter')add();if(ev.key==='Escape')menuClose();});
+    m.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>put(people.filter(p=>p!==b.dataset.rm),'Stopped sharing with '+b.dataset.rm+'.'));
+    const cp=m.querySelector('[data-copy]');
+    if(cp)cp.onclick=async()=>{try{await navigator.clipboard.writeText(link);cp.textContent='Link copied';}catch(e){cp.textContent=link;cp.style.whiteSpace='normal';cp.style.wordBreak='break-all';}};
+  });
+}
+$('#cvShareBtn').onclick=e=>{e.stopPropagation();$('#cvMenu').hidden=true;shareOpen();};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#cvMenu,#cvMenuBtn,#cvHelp,#cvWhy,#menu')){$('#cvMenu').hidden=true;$('#cvHelp').hidden=true;$('#cvWhy').hidden=true;if(!CV_REC.on)$('#cvScrim').hidden=true;}});
 // every task on the board, grouped the way you act on them; a teammate's part sits under its Lead's task
 function tkpOpen(){sideClose('tkp');oeClose();$('#tkp').hidden=false;tkpPaint();viewMark();repsLoad();}
@@ -5609,6 +5664,35 @@ $('#obStart').onclick=async()=>{
   await vcVoices();
   vcSay("Hi, I'm Clewbert. This is the Start here board. Ask me anything about it, or say: show me around.",VC.askSeq);
 };
+/* A guest on a shared board (GUEST): every press on the board moves the view; a press that does not move opens what the
+   item opens (a PDF, a link, a file). The page's own handlers for selecting, dragging, typing, pasting and shortcut keys
+   never hear a guest's presses and keys. The open board is read again every 20 s, so the owner's changes show up. */
+if(GUEST)(function(){
+  const stage=$('#cvStage');
+  $('#cvTitle').readOnly=true;$('#cvTitle').tabIndex=-1;
+  stage.addEventListener('pointerdown',e=>{
+    if(e.target.closest('button,a,input,audio,video'))return;   // the zoom buttons; a sound or a video plays
+    e.stopPropagation();
+    if(e.button!==0&&e.button!==1)return;
+    if(e.pointerType!=='touch')e.preventDefault();
+    const sx=e.clientX,sy=e.clientY,ox=cvView.x,oy=cvView.y,on=e.target.closest('.cv-item');let moved=false;
+    stage.classList.add('panning');
+    const mv=ev=>{if(ev.pointerId!==e.pointerId||CV_PINCH.used)return;if(Math.abs(ev.clientX-sx)+Math.abs(ev.clientY-sy)>6)moved=true;
+      if(moved){cvView.x=ox+ev.clientX-sx;cvView.y=oy+ev.clientY-sy;cvApplyView(false);}};
+    const up=ev=>{if(ev.pointerId!==e.pointerId)return;
+      window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);stage.classList.remove('panning');
+      if(moved||CV_PINCH.used||ev.type==='pointercancel'||!on||!cvBoard)return;
+      const it=cvBoard.items.find(i=>i.id===on.dataset.id),open=it&&cvOpenTarget(it);if(open)open();};
+    window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
+  },true);
+  for(const t of ['dblclick','dragstart','dragover','drop'])stage.addEventListener(t,e=>{e.stopPropagation();e.preventDefault();},true);
+  for(const t of ['keydown','keyup','paste','cut','copy'])window.addEventListener(t,e=>e.stopImmediatePropagation(),true);
+  setInterval(async()=>{const id=cvBoardId;if(!id||!cvBoard||document.hidden)return;
+    let nb;try{nb=await api('boards/'+id);}catch(e){if(e.status===404)location.hash='';return;}   // sharing was stopped: back to the list
+    if(cvBoardId!==id||!nb||nb.updated===cvBoard.updated)return;
+    cvBoard=nb;if(!Array.isArray(cvBoard.items))cvBoard.items=[];cvRecolour(cvBoard.items);cvBoard.maxZ=cvBoard.items.reduce((m,i)=>Math.max(m,i.z||1),1);
+    $('#cvTitle').value=cvBoard.name;document.title=cvBoard.name+' · Clewbert';cvRender();},20000);
+})();
 let awayAt=0;
 document.addEventListener('visibilitychange',()=>{if(document.hidden){awayAt=Date.now();return;}widgetHint(awayAt&&Date.now()-awayAt>120000);});   // the widget resumed the app: do what its tap asked
 async function widgetHint(opened){   // opened: the app was just started, or comes back after a couple of minutes away
@@ -5622,6 +5706,7 @@ async function widgetHint(opened){   // opened: the app was just started, or com
 }
 (async()=>{
   if(SHOT){shotPaint();return;}   // the board picture page: no welcome screen
+  if(GUEST){route();return;}   // a guest on a shared board: no welcome screen, no voice, no news
   let s=null;try{s=await api('setup');}catch(e){}
   if(s){VC.speech=s.speech;if(!s.ready){obPick('xai');$('#ob').hidden=false;$('#obKey').focus();return;}}
   route();

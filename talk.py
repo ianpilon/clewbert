@@ -17,7 +17,7 @@ MODEL = os.environ.get('CANVAS_MODEL', '')
 TTS_URL = os.environ.get('CANVAS_TTS_URL', '')   # your own text-to-speech server; without one, speech uses the OpenAI or xAI key
 TTS_FAST_URL = os.environ.get('CANVAS_TTS_FAST_URL', '').rstrip('/')   # optional: a faster speech server asked first, CANVAS_TTS_URL when it is away
 # optional: Cloudflare Access in front of the app (your team name and the app's audience tag) tells the ears who is talking
-ACCESS_CERTS = ('https://%s.cloudflareaccess.com/cdn-cgi/access/certs' % os.environ['CF_ACCESS_TEAM']) if os.environ.get('CF_ACCESS_TEAM') else ''
+ACCESS_CERTS = os.environ.get('CANVAS_ACCESS_CERTS') or (('https://%s.cloudflareaccess.com/cdn-cgi/access/certs' % os.environ['CF_ACCESS_TEAM']) if os.environ.get('CF_ACCESS_TEAM') else '')   # CANVAS_ACCESS_CERTS: a test's own keys (a file:// address)
 ACCESS_AUD = os.environ.get('CF_ACCESS_AUD', '')
 BUDGET_WORDS = 3000          # board text sent with one question
 FRAME_MAX, FRAME_FULL, FRAME_GIST_WORDS = 80, 2, 12   # frames of one board sent with a question: all as a gist, the 2 asked about whole
@@ -2576,13 +2576,13 @@ def _keys():
     return _certs['keys']
 
 
-def access_user(cookie_header):
-    """The signed-in email if the CF_Authorization cookie is a valid Access token for this app, else None."""
-    m = re.search(r'(?:^|;\s*)CF_Authorization=([^;]+)', cookie_header or '')
-    if not m or not ACCESS_CERTS:
+def access_claims(token, auds):
+    """What a Cloudflare Access token says (email and the rest), if its signature holds, it is for one of the apps in
+    auds and it has not run out; else None. Used for the ears (the cookie) and for shared boards (the header)."""
+    if not ACCESS_CERTS:
         return None
     try:
-        head, payload, sig = m.group(1).split('.')
+        head, payload, sig = (token or '').split('.')
         hdr, claims = json.loads(_b64u(head)), json.loads(_b64u(payload))
         key = _keys().get(hdr.get('kid')) if hdr.get('alg') == 'RS256' else None
         if not key:
@@ -2593,8 +2593,16 @@ def access_user(cookie_header):
         digest = hashlib.sha256((head + '.' + payload).encode()).digest()
         want = b'\x00\x01' + b'\xff' * (size - 54) + b'\x00' + bytes.fromhex('3031300d060960864801650304020105000420') + digest
         aud = claims.get('aud')
-        if got != want or ACCESS_AUD not in (aud if isinstance(aud, list) else [aud]) or claims.get('exp', 0) < time.time():
+        aud = aud if isinstance(aud, list) else [aud]
+        if got != want or not any(a in aud for a in auds if a) or claims.get('exp', 0) < time.time():
             return None
-        return claims.get('email') or 'signed-in'
-    except (ValueError, KeyError, OSError):
+        return claims
+    except (ValueError, KeyError, OSError, TypeError, AttributeError, OverflowError):
         return None
+
+
+def access_user(cookie_header):
+    """The signed-in email if the CF_Authorization cookie is a valid Access token for this app, else None."""
+    m = re.search(r'(?:^|;\s*)CF_Authorization=([^;]+)', cookie_header or '')
+    claims = access_claims(m.group(1), [ACCESS_AUD]) if m else None
+    return (claims.get('email') or 'signed-in') if claims else None
