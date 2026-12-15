@@ -1526,7 +1526,7 @@ function homePills(){   // redraw only the pills, in place: the grid itself is n
   $('#boardGrid').querySelectorAll('.bcard:not(.scard) .cvprev').forEach(box=>{const b=(HOME.boards||[]).find(x=>x.id===box._id);if(!b)return;
     const old=box.querySelector('.cvprev-by'),html=homePill(b);if((old?old.outerHTML:'')===html)return;if(old)old.remove();if(html)box.insertAdjacentHTML('beforeend',html);});}
 async function homeStatusPoll(){
-  clearTimeout(HOME.statusTimer);if($('#home').hidden)return;
+  clearTimeout(HOME.statusTimer);if($('#home').hidden||GUEST)return;
   try{const j=await api('boards/status');if(JSON.stringify(j.boards||{})!==JSON.stringify(HOME.status)){HOME.status=j.boards||{};homePills();}}catch(e){}
   if(!$('#home').hidden)HOME.statusTimer=setTimeout(homeStatusPoll,document.hidden?30000:5000);
 }
