@@ -709,6 +709,9 @@
   .tk-rep form{display:flex;gap:6px;margin:4px 0 6px;flex-wrap:wrap}
   .tk-rep select,.tk-rep input{border:1px solid var(--border);border-radius:7px;padding:5px 7px;font:inherit;font-size:12.5px;background:var(--card);color:var(--ink);min-width:0}
   .tk-rep select{flex:1}
+  .agv-sec.tk-rep form{margin:0 0 10px;gap:8px}
+  .agv-sec.tk-rep select,.agv-sec.tk-rep input{font-size:16px;padding:9px 10px;border-color:var(--border-strong);border-radius:8px}
+  .agv-sec.tk-rep p{font-size:13.5px;color:var(--muted)}
   .tk-rep button{border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--ink);font-weight:600;padding:0 12px}
   .tk-ask p{color:var(--amber)}
   .tk-ask form{display:flex;gap:6px;margin-top:6px}
@@ -4981,12 +4984,12 @@ function tkpOpen(){sideClose('tkp');oeClose();$('#tkp').hidden=false;tkpPaint();
 // jobs set to start again on a timer (the server's repeats.py): which tasks on this board repeat, and when each starts next
 AG.reps=[];
 async function repsLoad(){if(!cvBoard)return;try{AG.reps=(await api('repeats/'+cvBoard.id)).repeats||[];}catch(e){return;}if(!$('#tkp').hidden)tkpPaint();}
-function repOf(id){return AG.reps.find(x=>x.runs.includes(id));}
-function tkRepeat(r){   // the "Repeat this job" part of an open task row
-  const rep=repOf(r.id),now=new Date(),hm=rep?rep.at:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+function repOf(id,reps){return (reps||AG.reps).find(x=>x.runs.includes(id));}
+function tkRepeat(r,reps,cls){   // the "Repeat this job" part of an open task row (Tasks list), and of a task on the Agents screen
+  const rep=repOf(r.id,reps),now=new Date(),hm=rep?rep.at:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
   const day=rep&&rep.every==='week'?rep.words.split(' on ')[1].split(' at ')[0]:now.toLocaleDateString('en-US',{weekday:'long'});
   const opt=(v,t)=>`<option value="${v}"${(rep?rep.every:'off')===v?' selected':''}>${t}</option>`;
-  return `<div class="tk-sec tk-rep"><label>Repeat this job</label><form data-rep="${escapeAttr(r.id)}"><select name="every" title="How often this job starts again">${opt('off','Does not repeat')}${opt('hour','Every hour, counted from when you save')}${opt('day','Every day')}${opt('weekdays','Monday to Friday')}${opt('week','Every week on '+escapeHtml(day))}</select>
+  return `<div class="${cls||'tk-sec'} tk-rep"><label>Repeat this job</label><form data-rep="${escapeAttr(r.id)}"><select name="every" title="How often this job starts again">${opt('off','Does not repeat')}${opt('hour','Every hour, counted from when you save')}${opt('day','Every day')}${opt('weekdays','Monday to Friday')}${opt('week','Every week on '+escapeHtml(day))}</select>
     <input type="time" name="at" value="${escapeAttr(hm)}" title="The time of day it starts (not used for every hour)"><button>Save</button></form>
     <p class="muted">${rep?`This job starts again ${escapeHtml(rep.words)}. Next start: ${escapeHtml(rep.when)}.${rep.skipped?` Starts skipped because the job before was still going: ${rep.skipped}.`:''}`:'Each start is a new job from the same task and the same selected items, in its own frame, with its own result. A start is skipped while the job before it is still going.'}</p></div>`;
 }
@@ -5289,7 +5292,7 @@ function agvShow(rid){
   $('#home').hidden=true;$('#agv').hidden=false;
   const prof=rid&&rid.startsWith('agent/')?rid.slice(6):null;if(prof)rid='';   // #agents/agent/<key>: one agent's profile page
   if(AGV.profile!==prof){AGV.profile=prof;AGV.prof=null;AGV.profAt=0;$('#agvBody').scrollTop=0;if(prof)AGV.tab='library';}
-  if(AGV.open!==(rid||null)){AGV.open=rid||null;AGV.form=null;AGV.all=false;$('#agvBody').scrollTop=0;}
+  if(AGV.open!==(rid||null)){AGV.open=rid||null;AGV.form=null;AGV.reps=null;AGV.all=false;$('#agvBody').scrollTop=0;}
   $('#agvBack').textContent=rid||prof?'‹ Agents':'‹ Boards';$('#agvBack').href=rid||prof?'#agents':'#';
   agvPaint(true);agvPoll();
 }
@@ -5333,14 +5336,16 @@ async function agvPoll(){
   try{AGV.runs=(await api('tasks')).runs||[];}catch(e){if(!AGV.runs)$('#agvBody').innerHTML='<p class="agv-msg">Could not load the tasks. Trying again…</p>';}
   if(AGV.runs){let r=agvRun(AGV.open);while(r&&r.parent&&agvRun(r.parent))r=agvRun(r.parent);   // a teammate's question opens its whole task
     if(r&&r.id!==AGV.open){location.replace('#agents/'+r.id);return;}
-    if(r){const have=AGV.steps[r.id];if(!have||have.length!==r.steps)try{AGV.steps[r.id]=(await api('runs/'+r.id)).steps||[];}catch(e){}}
+    if(r){const have=AGV.steps[r.id];if(!have||have.length!==r.steps)try{AGV.steps[r.id]=(await api('runs/'+r.id)).steps||[];}catch(e){}
+      try{AGV.reps=(await api('repeats/'+r.board)).repeats||[];}catch(e){}}   // this task's timer, for Repeat this job
     agvPaint();}
   if(!$('#agv').hidden)AGV.timer=setTimeout(agvPoll,document.hidden?30000:4000);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('#agv').hidden)agvPoll();});   // back in the app: fresh at once
 function agvPaint(force){
   const box=$('#agvBody');
-  if($('#agv').hidden||!force&&[...box.querySelectorAll('textarea')].some(t=>t===document.activeElement||t.value.trim()))return;   // never redraw under your typing
+  if($('#agv').hidden||!force&&([...box.querySelectorAll('textarea')].some(t=>t===document.activeElement||t.value.trim())||box.querySelector('form[data-rep][data-dirty]')
+    ||box.contains(document.activeElement)&&['INPUT','SELECT'].includes(document.activeElement.tagName)))return;   // never redraw under your typing, an open list or a timer not saved yet
   if(!AGV.runs){box.innerHTML='<p class="agv-msg">Loading…</p>';return;}
   if(AGV.open){box.innerHTML=agvDetail(agvRun(AGV.open));return;}
   if(AGV.profile){$('#agvTitle').textContent=AGV.prof&&AGV.prof.name||'Agent';box.innerHTML=agvProfile(AGV.prof);return;}
@@ -5471,6 +5476,7 @@ function agvDetail(r){
     ${f?`<form class="agv-sec agv-more" data-form="${f}"><label>${f==='steer'?'New direction for the team':'What should they do next?'}</label>
       <textarea rows="3" placeholder="${f==='steer'?'For example: only firms in Ontario':'For example: now find a phone number for each one'}"></textarea>
       <div class="agv-acts"><button class="pri">${f==='steer'?'Send direction':'Start follow-up'}</button><button type="button" data-act="cancel">Cancel</button></div></form>`:''}
+    ${r.parent||!AGV.reps?'':tkRepeat(r,AGV.reps,'agv-sec')}
     <div class="agv-sec"><label>Steps${st?' · '+st.length:''}</label>${!shown?'<p class="agv-meta">Loading…</p>':!shown.length?'<p class="agv-meta">No steps yet.</p>'
       :`<ol class="agv-steps">${shown.map(x=>`<li><time>${escapeHtml(vcAgo(x.t))}</time>${escapeHtml(x.text)}</li>`).join('')}</ol>${steps.length>8?`<button class="agv-link" data-act="all">${AGV.all?'Show the latest 8':'Show all '+steps.length}</button>`:''}`}</div>`;
 }
@@ -5486,8 +5492,14 @@ $('#agvBody').addEventListener('click',async e=>{
   if(a==='steer'||a==='follow'){AGV.form=a;agvPaint(true);const t=$('#agvBody .agv-more textarea');t.focus();t.scrollIntoView({block:'center'});return;}
   if(a==='stop'){b.disabled=true;try{await api('runs/'+r.id+'/stop',{method:'POST'});agvFlash('Stopped.');}catch(err){b.disabled=false;agvFlash('Not stopped. Try again.');return;}agvPoll();}
 });
+$('#agvBody').addEventListener('change',e=>{const f=e.target.closest('form[data-rep]');if(f)f.dataset.dirty=1;});
 $('#agvBody').addEventListener('submit',async e=>{
-  e.preventDefault();const f=e.target,t=f.querySelector('textarea'),text=t.value.trim();if(!text)return;
+  e.preventDefault();
+  if(e.target.matches('form[data-rep]')){const rf=e.target,btn=rf.querySelector('button');btn.disabled=true;   // Repeat this job: set, change or end the timer
+    try{const j=await api('runs/'+rf.dataset.rep+'/repeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({every:rf.elements.every.value,at:rf.elements.at.value})});
+      if(!j.ok)throw new Error('refused');AGV.reps=j.repeats;agvFlash(j.said);}catch(err){btn.disabled=false;agvFlash('Not saved. Try again.');return;}
+    if(document.activeElement)document.activeElement.blur();agvPaint(true);return;}
+  const f=e.target,t=f.querySelector('textarea'),text=t.value.trim();if(!text)return;
   const id=f.dataset.answer||AGV.open,what=f.dataset.answer?'answer':f.dataset.form,els=f.querySelectorAll('button,textarea');
   els.forEach(x=>x.disabled=true);
   try{const j=await api(`runs/${id}/${what}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});if(!j.ok)throw new Error('refused');}
