@@ -1443,7 +1443,9 @@ INTENT_FIELDS = """ "want": "<what the user wants and why, in one or two plain s
              findings with sources,""" + (""" a file or picture made in its engineer's computer and brought to the board (a diagram,
              a chart, a PDF, a spreadsheet; when the user asks for a thing MADE WITH a tool, 'a diagram with the Mermaid one',
              the hand-back is that thing itself, said plainly: 'the diagram as a picture on the board, made with the
-             Mermaid program'; never a Markdown file about it),""" if BOX else "") + """ a written plan, a comparison table, the content itself written on the board (a copy,
+             Mermaid program'; never a Markdown file about it; a program, script or tool that has to be RUN to exist, a
+             command-line game, a script with its tests, is this kind too, 'the program file on the board, built and
+             tested in its engineer's computer', never a demo page),""" if BOX else "") + """ a written plan, a comparison table, the content itself written on the board (a copy,
              a transcript, a file's text, as a card or notes), a Markdown (.md) file on the board, a working demo page on
              the board, drafts for them to send, a draft or post in a connected app (a Substack post, published after
              their yes), code changes on a branch for them to review. A report, write-up or memo ALWAYS includes

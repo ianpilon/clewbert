@@ -243,7 +243,7 @@ STARTERS['design-lead'] = {'name': 'Design Lead', 'color': '#7c3aed', 'role':
 BOX_ROLE = ('You have two places to work.\n'
             '1. The branch folder on the user\'s machine (code_files, code_search, code_read, code_edit, code_write, code_check, code_commit, '
             'and code_run for a quick check): nothing installs there, it has no network and cannot start the app.\n'
-            '2. YOUR OWN COMPUTER (box_run, box_read, box_stop, box_write): a Linux machine with the internet, made for this job, '
+            '2. YOUR OWN COMPUTER (box_run, box_read, box_stop, box_write, box_edit): a Linux machine with the internet, made for this job, '
             'where you are root. Install anything, build, start the app or a server and test it for real, run long jobs. It cannot '
             'reach the user\'s boards, files, machines or accounts, and holds no keys.\n'
             'When the change needs something installed or run, copy the code base into your computer (box_get_code), work and commit '
@@ -533,6 +533,9 @@ BOX_TOOLS = [
          'running in the computer is ended and the terminal starts fresh in the same folder; the files stay.', {}),
     tool('box_write', 'Write a whole file in your computer (a new file, or one replaced whole): the sure way to put code or '
          'text there without quoting trouble. path is from the terminal\'s folder, or starts with /.', {'path': S, 'content': S}),
+    tool('box_edit', 'Change one exact stretch of a file in your computer: old must appear exactly once in the file (copy it '
+         'from what cat printed, with a line or two around it); it becomes new. The sure way to fix part of a file: never patch '
+         'a file with sed or a script of your own. path as for box_write.', {'path': S, 'old': S, 'new': S}),
     tool('box_file_to_board', 'Bring ONE finished file from your computer to the board: it becomes a card in your frame that the user '
          'can open and download (a PDF, picture, video, sound, zip, spreadsheet, web page, anything). This is how work made in '
          'your computer is handed over; a file that stays there is lost when the computer is deleted, a week after its last use. '
@@ -3245,6 +3248,23 @@ class Runner:
                 return 'Not written: ' + out['error']
             self.step(r, 'Wrote %s in its computer' % out['path'][:90])
             return 'Wrote %s (%d bytes).' % (out['path'], out['size'])
+        if name == 'box_edit':
+            path, old = str(a.get('path') or ''), str(a.get('old') or '')
+            with tempfile.NamedTemporaryFile() as f:
+                try:
+                    self.box_fetch(r, path, f.name, 2_000_000)
+                    text = f.read().decode()
+                except ValueError as e:   # no such file, too big, or not text
+                    return 'Not changed: %s' % (e if not isinstance(e, UnicodeDecodeError) else 'that file is not text')
+            n = text.count(old) if old else 0
+            if n != 1:
+                return ('Not changed: the old text appears %d times in %s; it must appear exactly once (copy it from what cat '
+                        'prints, with a little more around it).' % (n, path))
+            out = self.box(r, 'PUT', 'file', query={'path': path}, data=text.replace(old, str(a.get('new') or ''), 1).encode(), timeout=120)
+            if out.get('error'):
+                return 'Not changed: ' + out['error']
+            self.step(r, 'Changed %s in its computer' % out['path'][:90])
+            return 'Changed %s.' % out['path']
         try:
             if name == 'box_file_to_board':
                 return self.box_to_board(r, str(a.get('path') or ''), str(a.get('name') or ''))
