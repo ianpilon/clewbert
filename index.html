@@ -1345,7 +1345,7 @@
   <div class="oe-foot"><span class="stg-msg" id="stgMsg"></span><button class="oe-cx" id="stgCancel">Close</button><button class="go" id="stgSave">Save</button></div>
 </div>
 <div class="menu" id="menu" hidden></div>
-<div class="pill cv-fmt" id="cvFmt" hidden><button type="button" data-k="b" title="Bold"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5h6a3.5 3.5 0 0 1 0 7H7z"/><path d="M7 12h7a3.5 3.5 0 0 1 0 7H7z"/></svg></button><button type="button" data-k="hl" title="Highlight"><span class="hl-dot"></span></button></div>   <!-- shared ⋯ menu: outside #home so it also opens on a board -->
+<div class="pill cv-fmt" id="cvFmt" hidden><button type="button" data-k="b" title="Bold"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5h6a3.5 3.5 0 0 1 0 7H7z"/><path d="M7 12h7a3.5 3.5 0 0 1 0 7H7z"/></svg></button></div>   <!-- shared ⋯ menu: outside #home so it also opens on a board -->
 <div class="hb-bg" id="hb" hidden><nav class="hb" aria-label="Menu">
   <div class="hb-top"><span class="mark">C</span><b>Clewbert</b><button class="hb-x" id="hbClose" aria-label="Close the menu">×</button></div>
   <div id="hbBody"></div></nav></div>
@@ -2191,7 +2191,7 @@ function cvCardFill(f,text){   // a card's lines: the first is its title, "Label
 function cvLine(c){return !c||c==='#50555c'?'var(--line)':c;}
 function cvIsDark(hex){const m=/^#?([0-9a-f]{6})$/i.exec(hex);if(!m)return false;const n=parseInt(m[1],16);return (.299*(n>>16)+.587*(n>>8&255)+.114*(n&255))<140;}
 /* Bold and highlight on some of a note's words (Miro). The words stay plain in it.text, so the Assistant, agents and
-   search read them as before; it.marks = [[start, end, 'b'|'hl'], ...] are character ranges over that text, used only
+   search read them as before; it.marks = [[start, end, 'b'|'hl', highlight colour or nothing], ...] are character ranges over that text, used only
    while it.mtext === it.text: when an agent rewrites the text the old ranges are dropped, not laid over other words. */
 function cvMarks(it){return it.marks&&it.mtext===it.text?it.marks:[];}
 function cvPaintText(f,it){   // the note's words, its bold and highlighted ranges as spans
@@ -2200,16 +2200,21 @@ function cvPaintText(f,it){   // the note's words, its bold and highlighted rang
   f.textContent='';
   for(let i=0;i<P.length-1;i++){const a=P[i],b=P[i+1],k=[...new Set(m.filter(([x,y])=>x<=a&&y>=b).map(r=>r[2]))],n=document.createTextNode(t.slice(a,b));
     if(!k.length){f.append(n);continue;}
-    const sp=document.createElement('span');sp.className=k.map(c=>'mk-'+c).join(' ');sp.append(n);f.append(sp);}
+    const sp=document.createElement('span'),hc=(m.find(([x,y,c])=>c==='hl'&&x<=a&&y>=b)||[])[3];sp.className=k.map(c=>'mk-'+c).join(' ');
+    if(hc){sp.dataset.c=hc;sp.style.background=hc;sp.style.color=cvIsDark(hc)?'#fff':'#1d2026';}   // no colour kept = the usual one (yellow; on a sticky, a stronger tone of the sticky)
+    sp.append(n);f.append(sp);}
 }
-function cvMarksFrom(t,on){   // per-letter flags {b:[...], hl:[...]} -> ranges
-  const m=[];for(const c of ['b','hl']){let a=-1;for(let i=0;i<=t.length;i++){const x=i<t.length&&on[c][i];if(x&&a<0)a=i;if(!x&&a>=0){m.push([a,i,c]);a=-1;}}}
+function cvMarksFrom(t,on){   // per-letter flags {b:[...], hl:[...]} -> ranges; a flag is true, or a highlight's colour
+  const m=[];for(const c of ['b','hl']){let a=-1,v;for(let i=0;i<=t.length;i++){const x=i<t.length&&on[c][i]||false;
+    if(a>=0&&x!==v){m.push(v===true?[a,i,c]:[a,i,c,v]);a=-1;}if(x&&a<0){a=i;v=x;}}}
   return m;}
+function cvHlVal(x,col){   // what a highlighter colour is kept as on this note: true = the usual one (yellow, or the sticky's own colour, drawn as a stronger tone so it shows)
+  return col===(x.el.classList.contains('plain')?'#fde047':(x.it.color||'#fde047')).toLowerCase()?true:col;}
 function cvSetMarks(it,m){if(m.length){it.marks=m;it.mtext=it.text;}else{delete it.marks;delete it.mtext;}}
 function cvReadMarks(f,it){   // after typing: where the bold and highlighted words now are
   const t=it.text||'',on={b:[],hl:[]},w=document.createTreeWalker(f,NodeFilter.SHOW_TEXT);let o=0;
   for(let n;(n=w.nextNode());){const sp=n.parentElement.closest('.mk-b,.mk-hl'),own=sp&&f.contains(sp);
-    for(const c of ['b','hl'])if(own&&sp.classList.contains('mk-'+c))for(let i=o;i<o+n.length;i++)on[c][i]=true;
+    for(const c of ['b','hl'])if(own&&sp.classList.contains('mk-'+c))for(let i=o;i<o+n.length;i++)on[c][i]=c==='hl'&&sp.dataset.c||true;
     o+=n.length;}
   cvSetMarks(it,cvMarksFrom(t,on));}
 function cvSelOffsets(f){   // the selection inside a note's text as [start, end] letters, or null
@@ -2229,16 +2234,16 @@ function cvFmtNote(){   // the note whose words are selected while typing in it,
 function cvFmtShow(){
   const bar=$('#cvFmt'),x=cvFmtNote();if(!x){bar.hidden=true;return;}
   const [a,b]=cvSelOffsets(x.f),m=cvMarks(x.it),r=getSelection().getRangeAt(0).getBoundingClientRect();
-  bar.querySelectorAll('button').forEach(btn=>btn.classList.toggle('on',m.some(([s,e,c])=>c===btn.dataset.k&&s<=a&&e>=b)));
+  bar.querySelectorAll('button').forEach(btn=>btn.classList.toggle('on',m.some(([s,e,c,v])=>c===btn.dataset.k&&s<=a&&e>=b&&(c!=='hl'||(v||true)===cvHlVal(x,btn.dataset.c)))));
   bar.style.left=(r.left+r.width/2)+'px';bar.style.top=Math.max(48,r.top)+'px';bar.hidden=false;}
 document.addEventListener('selectionchange',cvFmtShow);
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#cvFmt,.frame[contenteditable="plaintext-only"]'))$('#cvFmt').hidden=true;},true);   // a click anywhere else closes it
 $('#cvFmt').addEventListener('pointerdown',e=>e.preventDefault());   // keep the words selected and the note in typing mode
 $('#cvFmt').addEventListener('click',e=>{const btn=e.target.closest('button'),x=cvFmtNote();if(!btn||!x)return;
-  const c=btn.dataset.k,[a,b]=cvSelOffsets(x.f),t=x.it.text||'',on={b:[],hl:[]};
-  cvMarks(x.it).forEach(([s,e2,k])=>{for(let i=s;i<e2&&i<t.length;i++)on[k][i]=true;});
-  let all=true;for(let i=a;i<b;i++)if(!on[c][i])all=false;   // all of it already set: the click takes it off
-  for(let i=a;i<b;i++)on[c][i]=!all;
+  const c=btn.dataset.k,v=c==='hl'?cvHlVal(x,btn.dataset.c):true,[a,b]=cvSelOffsets(x.f),t=x.it.text||'',on={b:[],hl:[]};
+  cvMarks(x.it).forEach(([s,e2,k,kv])=>{for(let i=s;i<e2&&i<t.length;i++)on[k][i]=kv||true;});
+  let all=true;for(let i=a;i<b;i++)if(on[c][i]!==v)all=false;   // all of it already set (in this colour): the click takes it off
+  for(let i=a;i<b;i++)on[c][i]=all?false:v;
   cvSetMarks(x.it,cvMarksFrom(t,on));cvPaintText(x.f,x.it);cvSelRestore(x.f,a,b);cvFitText(x.it,x.el);cvSave();cvFmtShow();});
 function cvEditNote(f){f.contentEditable='plaintext-only';f.focus({preventScroll:true});const r=document.createRange();r.selectNodeContents(f);r.collapse(false);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);}
 function cvIsUrl(t){return /^https?:\/\/\S+$/i.test(t);}
@@ -2929,6 +2934,8 @@ function cvFrameBg(c){const t=/^tex:([a-z0-9-]{1,40})$/.exec(c||'');return t?`ur
 const CV_TEXT_FILLS=[['','No fill'],['#ffffff','White'],['#fafaf7','Off-white'],['#fbf5e6','Cream'],['#f3eee4','Sand'],['#eef0f3','Light grey'],['#eaf2fd','Pale blue'],['#ecf7ec','Pale green']];
 const CV_NOTE={color:''};   // '' = the usual yellow
 const CV_NOTE_COLORS=['','#ff9f40','#ff746c','#9b63d6','#55c3ec','#a8de4c','#ffffff'];   // the icon's yellow, then bright pad colours: orange, light red, purple, blue, green; white
+// the bar over selected words: one highlighter per sticky note colour (Ian, 2026-12-14)
+$('#cvFmt').insertAdjacentHTML('beforeend',CV_NOTE_COLORS.map(c=>`<button type="button" data-k="hl" data-c="${c||'#fde047'}" title="Highlight"><span class="hl-dot" style="background:${c||'#fde047'}"></span></button>`).join(''));
 const CV_PEN_COLORS=['#1f2430','#e5484d','#2563eb','#16a34a','#f59e0b','#9333ea'];
 const CV_EMOJIS='👍 👎 👉 👈 👆 👇 🙌 👏 🙏 💪 🤝 ❤️ 🔥 ⭐ ✅ ❌ ❓ 💡 🎯 🚀 📌 📍 🏁 ⚠️ 🔒 💰 📅 ⏰ 🧠 👀 🎉 😀 😂 😍 🤔 😬 😢 😡 💯'.split(' ');   // hands first, together
 // an option panel sits level with its tool's button, or below the voice panel when that is open, never under it
