@@ -1064,6 +1064,15 @@ class Runner:
         rules = self.rules()
         if rules:   # the user's standing rules, for every team and every part
             prompt += '\n\nTHE USER\'S STANDING RULES FOR EVERY TEAM (follow them over anything else here):\n' + rules
+        top = self.root(self.runs[parent]) if parent else {}
+        about = [] if is_lead else code.named_in(os.path.dirname(self.dir), ' '.join(
+            str(x or '') for x in (task, ask, top.get('task'), top.get('ask'))))
+        if about:   # a job about the user's own app: its code is the truth, a board file about it may be old (2026-12-18)
+            prompt += ('\n\nTHIS JOB IS ABOUT THE USER\'S OWN APP. Its code is the truth about what it does today: code base %s. A file '
+                       'or note on the board that describes the app may be out of date. Before you write that the app has, lacks or '
+                       'does something, check it in the code with code_search (try the words a person would see on the screen, '
+                       'and the names of functions), read what you find with code_read, and say which file it is in.'
+                       % ', '.join('"%s"' % n for n in about))
         model = 'code' if member and member.get('id') in STRONG_ROLES else None
         first = {'role': 'user', 'content': prompt}
         pictures = self.pictures(bid, selected) if sees('builders' if model == 'code' else 'agents') else []
@@ -1951,6 +1960,7 @@ class Runner:
                 tail = words[len(talk._item_words(it, self.reader)[1]):]   # why it is on the board, when known
                 words = 'the file "%s"; its whole text is %d words, between the marks « and »: «%s»%s' % (
                     label, len(text.split()), text or '(no readable words in it)', tail)
+                words = self.stale_note(it, label, text) + words
             r['focus'] = it['id']
             ws = words.split()
             per, total = 2000, max(1, -(-len(ws) // 2000))
@@ -3439,6 +3449,35 @@ class Runner:
                     repo, code.branch(team), PROGRESS, notes or '(none: you are the first on this branch)', log or '(none)',
                     'PASSED' if ok else 'BROKEN before you changed anything' if ok is False else 'not run', out[-1500:],
                     '' if ok is not False else '\nFix what is broken first, or if it is not yours to fix say so in a note before going on.'))
+
+    MONTHS = {m: i for i, m in enumerate(('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
+                                          'october', 'november', 'december'), 1)}
+
+    def stale_note(self, it, label, text):
+        """A line above a board file that describes one of the user's code bases: when it was written and how many times the code
+        has changed since, so a team checks the code instead of trusting an old write-up (2026-12-18). The date is the one the
+        file gives ("read from the code on November 4, 2026"), else when it was put on the board."""
+        data = os.path.dirname(self.dir)
+        names = code.named_in(data, '%s %s' % (label, str(text or '')[:3000]))
+        if not names:
+            return ''
+        m = re.search(r'read from the code on (\w+) (\d{1,2}),? (\d{4})', str(text or ''), re.I)
+        try:
+            when = (time.mktime((int(m.group(3)), self.MONTHS[m.group(1).lower()], int(m.group(2)), 23, 59, 59, 0, 0, -1)) * 1000
+                    if m else float(it.get('added') or 0))
+        except (KeyError, ValueError, OverflowError):
+            when = float(it.get('added') or 0)
+        if not when:
+            return ''
+        said = []
+        for n in names:
+            k = code.changes_since(data, n, when)
+            if k:
+                said.append('the %s code has changed %d time%s since' % (n, k, '' if k == 1 else 's'))
+        if not said:
+            return ''
+        return ('[OUT OF DATE: this file was written %s, and %s. What it says about the app may no longer be true: check each '
+                'claim in the code (code_search, code_read) before you use it.] ' % (time.strftime('%B %-d, %Y', time.localtime(when / 1000)), ', and '.join(said)))
 
     def use_code_tool(self, r, name, a):
         data = os.path.dirname(self.dir)

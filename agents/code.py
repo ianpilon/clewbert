@@ -29,6 +29,22 @@ def git(where, *args, timeout=60):
     return p.stdout
 
 
+def named_in(data_dir, text):
+    """The code bases a job's words name ("Clewbert" names clewbert): a job about the user's own app must read its
+    code, not a board file about it. On 2026-12-18 a team said the app had no list of waiting tasks across boards, from a
+    November 4 write-up, while the Agents screen had shown one since October 30."""
+    t = str(text or '').lower()
+    return [n for n in repos(data_dir) if re.search(r'\b' + re.escape(n).replace(r'\-', r'[\s_-]?') + r'\b', t)]
+
+
+def changes_since(data_dir, repo, ms):
+    """How many commits the code base's main has had since a time (milliseconds), or None when that cannot be told."""
+    try:
+        return int(git(os.path.join(root(data_dir), repo + '.git'), 'rev-list', '--count', '--since=@%d' % (int(ms) // 1000), 'main').strip())
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
 def branch(rid):
     return 'team/' + rid
 
