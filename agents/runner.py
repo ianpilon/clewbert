@@ -81,7 +81,7 @@ def card_text(text):
 ON_THE_BOARD = re.compile(r'\b(paste|the (full|whole|complete|entire|rest of the|end of the|final|last|middle)[^?]{0,40}'
                           r'(text|words|content|quote|sentence|reason|note|file|transcript)|unverified|cut off|truncat|preview|'
                           r'send me|share the|provide the|give me the|confirm (the|that|what)|the exact (text|wording))\b', re.I)
-WRITES = ('add_note', 'add_card', 'add_text', 'add_link', 'add_file', 'transcribe', 'make_picture', 'finish', 'ask_user', 'assign', 'make_demo', 'group_items')
+WRITES = ('add_note', 'add_card', 'add_text', 'add_link', 'add_file', 'transcribe', 'make_picture', 'finish', 'ask_user', 'assign', 'make_demo', 'group_items', 'put_together')
 # a task that asks to rearrange what is on the board (it once ended "Done, restructured" with nothing moved)
 REARRANGE = re.compile(r"\b(re-?arrang\w*|restructur\w*|re-?organi[sz]\w*|regroup\w*|cluster\w*|"
                        r"(?:group|sort|move|organi[sz]e)\w* (?:the |these |those |all |every )?(?:items|notes|stickies|cards|links|content|frame|board|them|it)\b|"
@@ -471,9 +471,10 @@ TOOLS = [
          'To COPY a web page (a post, an article), give from_url = its link: the server reads the page and saves all of its text, '
          'word for word, in this one call (never read a page again to retype it). text, if given with from_url or from_item, is '
          'added under the copy (for example "## English translation" with your translation). '
-         'above = the id of a board item (a picture, a screenshot, a link card): the file card is put directly above that item, '
-         'where it is on the board, instead of in your task frame. Use it when the person wants each file with its picture.',
-         {'name': S, 'text': S, 'from_item': S, 'from_url': S, 'above': S}),
+         'with = the id of a board item (a picture, a screenshot, a link card): the file goes with that item in a small frame '
+         'of their own (the item on top, its files under it) where the item is on the board, instead of in your task frame. '
+         'Use it whenever a file belongs with a picture or a card.',
+         {'name': S, 'text': S, 'from_item': S, 'from_url': S, 'with': S}),
     tool('make_demo', 'Build a working demo: ONE complete HTML page (its CSS in <style>, its JavaScript in <script>, nothing '
          'else needed) that shows what you found or built. It opens as a live card in your frame, and you get back any '
          'JavaScript errors and what the page shows, so you can fix it: call it again with the same title to replace it. '
@@ -490,6 +491,11 @@ TOOLS = [
     tool('group_items', 'Move existing board items into a new group: a frame with this title, put in your task frame. Items '
          'stacked right under an item (a link card under its sticky note) move with it. Call it once per group.',
          {'title': S, 'item_ids': {'type': 'array', 'items': S}}),
+    tool('put_together', 'Put a board item (a picture, a screenshot, a card) and the things that belong with it (files, notes, cards, '
+         'by their ids) in one small frame of their own, titled for it: the item on top, the rest under it. The small frames '
+         'sit in a tidy grid where the items were. Use it when the person asks to put things together, keep content with its '
+         'picture, or organise what is on the board. Call it once per item; files already stacked over the item join it.',
+         {'item_id': S, 'with_ids': {'type': 'array', 'items': S}, 'title': S}, ['item_id']),
     tool('ask_user', 'Ask the person one short question and wait for the answer. It shows as a note in your frame.', {'question': S}),
     tool('finish', 'End the task with a short summary of what you found and what is still open.', {'summary': S}),
 ]
@@ -704,6 +710,81 @@ def paragraphs(out):
     if cur:
         paras.append('[%02d:%02d] %s' % (int(start or 0) // 60, int(start or 0) % 60, ' '.join(cur)))
     return '\n\n'.join(paras) or out.get('text', '')
+
+
+def mini_title(t, item=None):
+    """A small frame's title: who posted it for an X post ("Junhan Sun on X"), else the first line of its file or the item's name."""
+    line = ''
+    for x in (str((item or {}).get('preview') or ''), str(t.get('label') or ''), str((item or {}).get('label') or '')):
+        line = next((l.strip('# ').strip() for l in x.split('\n') if l.strip('# ').strip()), '')
+        if line:
+            break
+    m = re.match(r'(.{1,60}?) on X:', line)
+    return (m.group(1) + ' on X') if m else (re.sub(r'\.md$', '', line)[:60] or 'Together')
+
+
+def mini_height(t):
+    """A file card's height in a small frame: about a page, never much taller than wide nor a sliver under a wide picture."""
+    return min(t['w'] * 340 / 260, max(t['h'] * 1.5, t['w'] * 0.6))
+
+
+def mini_layout(items, job):
+    """A job's small frames (chart 'mini') in a tidy grid where their items first were: rows as the items stood, left to
+    right, each frame its item on top and the rest under it, nothing overlapping. Loose things of the person's that the
+    grid would cover move to its right. Works on the board's item list in place."""
+    by = {i['id']: i for i in items}
+    frames = [i for i in items if i.get('chart') == 'mini' and i.get('agent') == job]
+    for f in frames:
+        f['holds'] = [x for x in f.get('holds') or [] if x in by]
+    frames = [f for f in frames if f['holds']]
+    if not frames:
+        return
+    pics = sorted(by[f['holds'][0]]['w'] for f in frames)
+    W = pics[len(pics) // 2]
+    pad, gap_in, gap = W * 0.08, W * 0.05, W * 0.25   # the gap above a frame holds its title
+    for f in frames:
+        ms = [by[x] for x in f['holds']]
+        inner = max(m['w'] for m in ms)
+        f['w'] = inner + 2 * pad
+        f['h'] = 2 * pad + sum(m['h'] for m in ms) + gap_in * (len(ms) - 1)
+    rows = []
+    for f in sorted(frames, key=lambda f: (f['home'][1], f['home'][0])):   # rows as the items stood
+        if rows and f['home'][1] < rows[-1][0]['home'][1] + W * 0.5:
+            rows[-1].append(f)
+        else:
+            rows.append([f])
+    z = min([by[x].get('z', 1) for f in frames for x in f['holds']] + [1])
+    y = None
+    for row in rows:   # each row stays where its items stood; it only moves down when the row above grew into it
+        x = min(f['home'][0] for f in row) - pad
+        top = min(f['home'][1] for f in row) - pad
+        y = top if y is None else max(top, y)
+        for f in sorted(row, key=lambda f: f['home'][0]):
+            f['x'], f['y'], f['z'] = x, y, z - 1
+            my, inner = y + pad, f['w'] - 2 * pad
+            for k in f['holds']:
+                m = by[k]
+                m['x'], m['y'] = x + pad + (inner - m['w']) / 2, my
+                my += m['h'] + gap_in
+            x += f['w'] + gap
+        y += max(f['h'] for f in row) + gap
+    held = {x for f in frames for x in f['holds']}
+    hit = lambda a, b: a['x'] < b['x'] + b['w'] and b['x'] < a['x'] + a['w'] and a['y'] < b['y'] + b['h'] and b['y'] < a['y'] + a['h']
+    loose = [i for i in items if i['id'] not in held and not i.get('agent') and not i.get('mini') and 'x' in i
+             and i.get('type') not in ('area', 'arrow') and any(hit(i, f) for f in frames)]
+    right = max(f['x'] + f['w'] for f in frames) + gap
+    if loose:   # the person's own things under the grid: moved, together, to its right
+        dx = right - min(i['x'] for i in loose)
+        for i in loose:
+            i['x'] += dx
+    jobs = {i['agent'] for i in items if i.get('agent') and i.get('agent') != job and not i.get('mini') and 'x' in i
+            and i.get('type') != 'arrow' and any(hit(i, f) for f in frames)}
+    for other in jobs:   # another job's work under the grid: the whole job, its frames and cards, moves to its right
+        theirs = [i for i in items if i.get('agent') == other and not i.get('mini') and 'x' in i]
+        dx = right - min(i['x'] for i in theirs)
+        if dx > 0:
+            for i in theirs:
+                i['x'] += dx
 
 
 class Runner:
@@ -1261,14 +1342,15 @@ class Runner:
         mine = {x['id'] for x in self.job_runs(r)}
         items = self.board_items(r['board'])
         by = {i['id']: i for i in items}
-        put = ['%s directly above %s (%s)' % (i.get('label'), i['above'], str(by[i['above']].get('url') or by[i['above']].get('label') or by[i['above']]['type'])[:100])
-               for i in items if i.get('agent') in mine and i.get('above') in by]
-        words += '\n\nPLACED ON THE BOARD, NOT IN THE FRAME (checked by the server): %s' % ('; '.join(put) if put else 'nothing')
-        if put:   # files go over pictures: a selected picture left without one is a gap (one of 18 was missed, 2026-12-18)
-            has = {i['above'] for i in items if i.get('agent') in mine and i.get('above')}
+        minis = [i for i in items if i.get('chart') == 'mini' and i.get('agent') in mine]
+        put = ['small frame "%s": %s' % (f.get('text'), ', '.join(str(by[x].get('label') or by[x].get('url') or by[x]['type'])[:80] for x in f['holds'] if x in by))
+               for f in minis]
+        words += '\n\nSMALL FRAMES OF CONTENT ON THE BOARD, NOT IN THE TASK FRAME (checked by the server; the first thing in each is the item, the rest go with it): %s' % ('; '.join(put) if put else 'none')
+        if put:   # files go with pictures: a selected picture left without any is a gap (one of 18 was missed, 2026-12-18)
+            has = {f['holds'][0] for f in minis if len(f['holds']) > 1}
             bare = [i for i in (by.get(x) for x in r.get('selected') or []) if i and i['id'] not in has and i.get('type') in ('img', 'shot', 'link')]
             if bare:
-                words += '\nSELECTED ITEMS WITH NO FILE ABOVE THEM: %s' % '; '.join(
+                words += '\nSELECTED ITEMS WITH NO FILE WITH THEM: %s' % '; '.join(
                     '%s (%s)' % (i['id'], str(i.get('url') or i.get('label') or i['type'])[:100]) for i in bare)
         kids = [self.runs[c] for c in r.get('children', []) if c in self.runs]
         if not any(x.get('code_repos') or x.get('box') for x in [r] + kids):   # an agent with no code tools said it wrote, ran and committed a script, and passed (2026-12-10)
@@ -1984,19 +2066,29 @@ class Runner:
             u = r['lay']['u']
             it = self.place(r, {'type': 'img', 'src': 'api/images/' + fn, 'label': label, 'ratio': h / w}, 480 * u, 480 * u * h / w, wide=True)
             return ('Made the picture "%s" (%dx%d) in your frame. Say in your summary what it shows.' % (label, w, h)) if it else 'Not done: the frame is gone.'
-        if name == 'add_file' and a.get('above'):   # the first file over a linked picture is the copy of its own link
+        if name == 'add_file' and not a.get('with') and a.get('above'):   # the older name
+            a = dict(a, **{'with': a['above']})
+        if name == 'put_together':
+            ids = a.get('with_ids') if isinstance(a.get('with_ids'), list) else []
+            out = self.mini_put(r, str(a.get('item_id') or '').strip('[] '), adopt=[str(x).strip('[] ') for x in ids],
+                                title=' '.join(str(a.get('title') or '').split())[:80])
+            if not out:
+                return 'Not done: there is no item %s on the board.' % a.get('item_id')
+            self.step(r, 'Put together "%s"' % out.get('text', '')[:60])
+            return 'Put together in the small frame "%s": %s.' % (out.get('text'), ', '.join(out.get('holds', [])))
+        if name == 'add_file' and a.get('with'):   # the first file with a linked picture is the copy of its own link
             items = self.board_items(r['board'])
-            target = next((i for i in items if i['id'] == str(a.get('above')).strip('[] ')), None)
+            target = next((i for i in items if i['id'] == str(a.get('with')).strip('[] ')), None)
             link = str((target or {}).get('url') or '')
             bare = lambda u: re.sub(r'^https?://(www\.|mobile\.)?', '', str(u or '').split('?')[0].split('#')[0]).rstrip('/').lower()
             if (re.match(r'https?://', link) and bare(a.get('from_url')) != bare(link)
-                    and not any(i.get('above') == target['id'] and i.get('agent') == r['id'] for i in items)
+                    and not any(i.get('with') == target['id'] and i.get('agent') == r['id'] for i in items)
                     and target['id'] not in r.setdefault('told_from_url', [])):   # a model retyped 19 pages, then copied X embed codes (2026-12-18)
                 r['told_from_url'].append(target['id'])
-                return ('Not added: %s links to %s, so the file over it is first the copy of that page: add_file '
-                        'from_url="%s" above="%s". The server saves it whole, cleaned, with the words of any video in it. Put a '
-                        'translation or notes in text; they go under the copy. After that, more files over the same item '
-                        '(a page it links to) stack above it.' % (target['id'], link, link, target['id']))
+                return ('Not added: %s links to %s, so the first file with it is the copy of that page: add_file '
+                        'from_url="%s" with="%s". The server saves it whole, cleaned, with the words of any video in it. Put a '
+                        'translation or notes in text; they go under the copy. After that, more files can go with the same item '
+                        '(a page it links to).' % (target['id'], link, link, target['id']))
         if name == 'add_file' and a.get('from_item'):   # a copy of a board item, made by the server: no model retypes a file (2026-11-05)
             it = next((i for i in self.board_items(r['board']) if i['id'] == a.get('from_item')), None)
             if not it:
@@ -2006,7 +2098,7 @@ class Runner:
                 return 'Not added: that item has no words to copy.'
             extra = str(a.get('text') or '').strip()
             out = self.add_file(r, str(a.get('name') or '') or re.sub(r'\.[a-z0-9]{1,5}$', '', label, flags=re.I) + '.md',
-                                text + ('\n\n' + extra if extra else ''), a.get('above'))
+                                text + ('\n\n' + extra if extra else ''), a.get('with'))
             if isinstance(out, str):
                 return out
             return ('Copied %s whole into the file %s (%d words) %s; nothing is missing from it. Say its name in your '
@@ -2039,7 +2131,7 @@ class Runner:
                     body += '\n' + said[url] + '\n'
             extra = str(a.get('text') or '').strip()
             text = '# %s\n\nSource: %s\n\n%s%s' % (title or url, url, body.strip(), '\n\n' + extra if extra else '')
-            out = self.add_file(r, str(a.get('name') or '') or (title or 'page')[:50] + '.md', text, a.get('above'))
+            out = self.add_file(r, str(a.get('name') or '') or (title or 'page')[:50] + '.md', text, a.get('with'))
             if isinstance(out, str):
                 return out
             if not out:
@@ -2059,7 +2151,7 @@ class Runner:
             cut = CUT_LINE.search(text)   # dots standing in for left-out text; dots inside a sentence or a quote are fine (a finished report was refused 5 times for one quoted "...", 2026-12-11)
             if cut:
                 return 'Not added: this line of the file is only "...", which stands for text left out: "%s". Write what belongs there, nothing cut.' % cut.group(0).strip()[:80]
-            it = self.add_file(r, str(a.get('name') or ''), text, a.get('above'))
+            it = self.add_file(r, str(a.get('name') or ''), text, a.get('with'))
             if isinstance(it, str):
                 return it
             return ('Made the file %s (%d characters) %s, and the app put the same file as an HTML page in your frame (never build that page yourself). Say the file\'s name in your summary.' % (it['label'], len(text), self.where(it, a))) if it else 'Not added: the frame is gone.'
@@ -2907,7 +2999,7 @@ class Runner:
                 return None
             # what is really in the frame so far: the page measures text as it draws it and saves the real heights, which run
             # longer than the guesses here, so a new row starts under the real bottom, not the guessed one (2026-11-04)
-            mine = [i for i in items if i.get('agent') == r['id'] and i.get('type') not in ('area', 'arrow')
+            mine = [i for i in items if i.get('agent') == r['id'] and i.get('type') not in ('area', 'arrow') and not i.get('mini')
                     and frame['x'] - 1 <= i['x'] < frame['x'] + frame['w']]
             real = max([i['y'] + i['h'] for i in mine] + [frame['y'] + L['pad']]) - frame['y'] - L['pad']
             if wide or L['cx'] + w > L['inner'] + 1:   # a new row
@@ -2938,35 +3030,57 @@ class Runner:
             self.changed(r['board'])
         return new
 
-    def place_above(self, r, item, target_id):
-        """Put a new item directly above a board item, as wide as it and stacked on it (talk.stacks reads the two as one
-        entry), not in the run's frame. Its height fits the free space over the item, so it does not cover what is above."""
+    def mini_put(self, r, target_id, item=None, adopt=(), title=''):
+        """A board item and what belongs with it in one small frame of their own (Ian, 2026-12-18: "a mini canvas of
+        content for the objects"): the item on top, its files and cards under it. A new file (item) joins the frame, the
+        same file name again replaces it; adopt = ids of things already on the board to move in. Files an earlier job
+        stacked over the item join too. Then the job's small frames are laid out again (mini_layout). Returns the new
+        file, or the frame when no file was given, or None when the item is gone."""
+        job = self.root(r)['id']
+
         def put(board):
             items = board.get('items') or []
-            t = next((i for i in items if i['id'] == target_id), None)
-            if not t:
+            by = {i['id']: i for i in items}
+            t = by.get(target_id)
+            if not t or t.get('type') in ('area', 'arrow'):
                 return None
-            old = next((i for i in items if i.get('above') == target_id and i.get('agent') == r['id'] and i.get('label') == item.get('label')), None)
-            if old:   # the same file again (with a translation added): replaced where it is, not stacked twice
-                old.update(item)
-                return old
-            while True:   # a second file over the same item goes above the first: the stack grows up
-                top = next((i for i in items if i.get('above') == target_id and i.get('agent') and abs(i['x'] - t['x']) < 1
-                            and 0 <= t['y'] - (i['y'] + i['h']) <= 16), None)
-                if not top:
-                    break
-                t = top
-            gap, w = 8, t['w']
-            over = [i['y'] + i['h'] for i in items if i is not t and i.get('type') not in ('area', 'arrow')
-                    and i['x'] < t['x'] + w and i['x'] + i['w'] > t['x'] and i['y'] + i['h'] <= t['y']]
-            free = t['y'] - max(over) - 2 * gap if over else float('inf')
-            h = max(w * 0.5, min(w * 340 / 260, free))
-            new = dict(item, id='a' + secrets.token_hex(5), agent=r['id'], above=target_id, x=t['x'], y=t['y'] - gap - h, w=w, h=h,
-                       z=max([i.get('z', 1) for i in items] + [1]) + 1)
-            new['why'] = {'by': (r.get('member') or {}).get('name') or 'An agent', 'task': r['task'][:400],
-                          'asked': self.root(r)['task'][:400] if r.get('parent') else '', 'when': now_ms(), 'run': r['id']}
-            items.append(new)
-            return new
+            f = next((i for i in items if i.get('chart') == 'mini' and (i.get('holds') or [None])[0] == target_id), None)
+            if not f:
+                f = {'id': 'm' + secrets.token_hex(5), 'type': 'area', 'chart': 'mini', 'agent': job, 'color': '#f1f5f9',
+                     'text': title or mini_title(t, item), 'holds': [target_id], 'home': [t['x'], t['y']],
+                     'x': t['x'], 'y': t['y'], 'w': t['w'], 'h': t['h'], 'z': t.get('z', 1),
+                     'why': {'by': 'An agent', 'task': r['task'][:400], 'when': now_ms(), 'run': r['id']}}
+                f['mini'] = f['id']
+                items.append(f)
+                adopt_ids = [i['id'] for i in items if i.get('above') == target_id or i.get('with') == target_id]
+            else:
+                adopt_ids = []
+                if title:
+                    f['text'] = title
+            t['mini'] = f['id']
+            for x in adopt_ids + [x for x in adopt if x]:
+                i = by.get(x)
+                if i and x not in f['holds'] and i.get('type') not in ('area', 'arrow') and not i.get('mini'):
+                    f['holds'].append(x)
+                    i['mini'] = f['id']
+            if not title and len(f['holds']) > 1 and f.get('text') == mini_title(t):   # named by the first file that joined it
+                f['text'] = mini_title(t, by[f['holds'][1]])
+            out = f
+            if item:
+                old = next((by[x] for x in f['holds'][1:] if x in by and by[x].get('label') == item.get('label') and by[x].get('type') == item.get('type')), None)
+                if old:   # the same file again (a translation added): replaced where it is
+                    old.update(item)
+                    out = old
+                else:
+                    out = dict(item, id='a' + secrets.token_hex(5), agent=r['id'], mini=f['id'], w=t['w'], h=mini_height(t),
+                               x=t['x'], y=t['y'] + t['h'], z=max([i.get('z', 1) for i in items] + [1]) + 1,
+                               why={'by': (r.get('member') or {}).get('name') or 'An agent', 'task': r['task'][:400],
+                                    'asked': self.root(r)['task'][:400] if r.get('parent') else '', 'when': now_ms(), 'run': r['id']})
+                    out['with'] = target_id
+                    items.append(out)
+                    f['holds'].append(out['id'])
+            mini_layout(items, f['agent'])
+            return out
         new = self.store.edit_board(r['board'], put)
         if new:
             r['focus'] = new['id']
@@ -3010,7 +3124,7 @@ class Runner:
                     dx, dy = x - f['x'], lead['y'] - f['y']
                     if abs(dx) > .5 or abs(dy) > .5:
                         for i in items:
-                            if i['id'] == f['id'] or (i.get('agent') == f.get('agent') and i.get('type') not in ('area', 'arrow') and not i.get('above')):
+                            if i['id'] == f['id'] or (i.get('agent') == f.get('agent') and i.get('type') not in ('area', 'arrow') and not i.get('mini')):
                                 i['x'] += dx
                                 i['y'] += dy
                         moved = True
@@ -3018,9 +3132,7 @@ class Runner:
             moved = self.job_wrap(root, items, mine) or moved
             wrap = next((i for i in items if i['id'] == 'j' + root['id']), None)
             inside = lambda o, f: o['x'] >= f['x'] - 1 and o['y'] >= f['y'] - 1 and o['x'] + o['w'] <= f['x'] + f['w'] + 1 and o['y'] + o['h'] <= f['y'] + f['h'] + 1
-            block = [i for i in items if 'x' in i and not i.get('above') and (i.get('agent') in mine or (wrap and not i.get('agent') and i is not wrap and inside(i, wrap)))]   # its frame carries what is in it, as a drag does
-            held = {i['id'] for i in block}
-            block += [i for i in items if i.get('above') in held]   # a file put over a picture moves only when its picture does
+            block = [i for i in items if 'x' in i and not i.get('mini') and (i.get('agent') in mine or (wrap and not i.get('agent') and i is not wrap and inside(i, wrap)))]   # its frame carries what is in it, as a drag does
             frames = [i for i in block if i.get('type') == 'area' and i.get('agent') in mine]
             if not frames:
                 return moved
@@ -3070,13 +3182,13 @@ class Runner:
         if not wrap and not root.get('wrap'):
             return False
         parts = [i for i in items if i.get('agent') in mine and i['id'] != wid and 'x' in i and i.get('w') is not None
-                 and not i.get('above')]   # a file put over its picture stays with the picture, not the job
+                 and not i.get('mini')]   # small frames of content stay where the content is, not with the job
         if not parts:
             return False
         u = float((root.get('lay') or {}).get('u') or 1)
         box = [min(i['x'] for i in parts), min(i['y'] for i in parts), max(i['x'] + i['w'] for i in parts), max(i['y'] + i['h'] for i in parts)]
         near, sel = 600 * u, set(root.get('selected') or [])
-        held = [i for i in items if not i.get('agent') and 'x' in i and i.get('type') != 'arrow' and (
+        held = [i for i in items if not i.get('agent') and not i.get('mini') and 'x' in i and i.get('type') != 'arrow' and (
                 (i['id'] in sel and i['x'] < box[2] + near and i['x'] + i['w'] > box[0] - near and i['y'] < box[3] + near and i['y'] + i['h'] > box[1] - near)
                 or (wrap and i.get('type') != 'area' and i['x'] >= wrap['x'] - 1 and i['y'] >= wrap['y'] - 1
                     and i['x'] + i['w'] <= wrap['x'] + wrap['w'] + 1 and i['y'] + i['h'] <= wrap['y'] + wrap['h'] + 1))]
@@ -3163,9 +3275,9 @@ class Runner:
             return None, 'the transcriber could not be reached (%s)' % str(e)[:200]
 
     def where(self, card, a):
-        return 'directly above %s' % card['above'] if card.get('above') else 'in your frame'
+        return 'with %s in their own small frame' % card['with'] if card.get('with') else 'in your frame'
 
-    def add_file(self, r, name, text, above=None):
+    def add_file(self, r, name, text, above=None):   # above = the item the file goes with
         """A Markdown file made by an agent: kept content-addressed with the dropped files, its words kept for search, and a
         file card for it in the run's frame (the same card a dropped .md gets), or right above a board item when `above`
         names one (Ian: each post's copy over its screenshot, 2026-12-18). A bad `above` is a sentence, nothing made."""
@@ -3197,7 +3309,7 @@ class Runner:
         u = r['lay']['u']
         item = {'type': 'file', 'label': name, 'src': 'api/files/' + fn, 'mime': 'text/markdown', 'size': len(data),
                 'preview': re.sub(r'[ \t]+', ' ', text[:600]).strip()}
-        card = self.place_above(r, item, above) if above else self.place(r, item, 260 * u, 340 * u)
+        card = self.mini_put(r, above, item=item) if above else self.place(r, item, 260 * u, 340 * u)
         if card:
             self.file_page(r, name, text)
         return card

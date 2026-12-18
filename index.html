@@ -4795,7 +4795,7 @@ function agReflow(){   // an agent's frame: the server guesses how tall each car
   if(!cvBoard)return;const w=$('#cvWorld');let changed=false;
   for(const f of cvBoard.items){
     if(f.type!=='area'||!f.agent||f.chart)continue;   // the team's org chart frame is not a task frame: it must not grow to hold the work under it (2026-11-07)
-    const inside=cvBoard.items.filter(i=>i!==f&&i.agent===f.agent&&!i.chart&&i.type!=='area'&&i.type!=='arrow'&&i.x>=f.x-1&&i.x<f.x+f.w&&i.y>=f.y-1);
+    const inside=cvBoard.items.filter(i=>i!==f&&i.agent===f.agent&&!i.chart&&!i.mini&&i.type!=='area'&&i.type!=='arrow'&&i.x>=f.x-1&&i.x<f.x+f.w&&i.y>=f.y-1);   // a small frame of content (mini) keeps its own layout
     if(!inside.length)continue;
     for(const i of inside){if(!i.grow)continue;const el=w.querySelector(`.cv-item[data-id="${i.id}"]`);if(el&&el.isConnected&&el.offsetHeight>i.h+.5)i.h=el.offsetHeight;}   // the real height of text drawn at its own size
     const pad=Math.max(1,Math.min(...inside.map(i=>i.y))-f.y),gap=pad*18/28,rows=[];
@@ -4816,7 +4816,7 @@ function agJobFrames(w){let changed=false;
   for(const f of cvBoard.items){
     if(f.chart!=='job')continue;
     const root=id=>{let r=agRun(id),k=0;while(r&&r.parent&&k++<20){const p=agRun(r.parent);if(!p)break;r=p;}return r&&r.id;};
-    const mine=cvBoard.items.filter(i=>i!==f&&i.w>0&&(i.agent?(i.agent===f.agent||root(i.agent)===f.agent)   // lines too: they loop under the frames
+    const mine=cvBoard.items.filter(i=>i!==f&&i.w>0&&!i.mini&&(i.agent?(i.agent===f.agent||root(i.agent)===f.agent)   // lines too: they loop under the frames
       :i.type!=='area'&&i.type!=='arrow'&&i.x>=f.x-1&&i.y>=f.y-1&&i.x+i.w<=f.x+f.w+1&&i.y+i.h<=f.y+f.h+1));   // and what is yours inside it (the card it is about)
     if(!mine.length)continue;
     const [side,top]=Array.isArray(f.pad)?f.pad:[150,500];
