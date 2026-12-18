@@ -712,6 +712,11 @@ def paragraphs(out):
     return '\n\n'.join(paras) or out.get('text', '')
 
 
+def apart(i):
+    """Content that belongs with a board item (in a small frame, or a file put with or over it): a job's tidying never moves it."""
+    return bool(i.get('mini') or i.get('above') or i.get('with'))
+
+
 def mini_title(t, item=None):
     """A small frame's title: who posted it for an X post ("Junhan Sun on X"), else the first line of its file or the item's name."""
     line = ''
@@ -754,12 +759,14 @@ def mini_layout(items, job):
         else:
             rows.append([f])
     z = min([by[x].get('z', 1) for f in frames for x in f['holds']] + [1])
-    y = None
-    for row in rows:   # each row stays where its items stood; it only moves down when the row above grew into it
-        x = min(f['home'][0] for f in row) - pad
-        top = min(f['home'][1] for f in row) - pad
-        y = top if y is None else max(top, y)
-        for f in sorted(row, key=lambda f: f['home'][0]):
+    placed = []
+    for row in rows:   # each row stays where its items stood; it only moves down when a row above, under the same stretch, grew into it
+        row = sorted(row, key=lambda f: f['home'][0])
+        x0 = min(f['home'][0] for f in row) - pad
+        x1 = x0 + sum(f['w'] for f in row) + gap * (len(row) - 1)
+        y = max([min(f['home'][1] for f in row) - pad] + [p['y'] + p['h'] + gap for p in placed if p['x'] < x1 and x0 < p['x'] + p['w']])
+        x = x0
+        for f in row:
             f['x'], f['y'], f['z'] = x, y, z - 1
             my, inner = y + pad, f['w'] - 2 * pad
             for k in f['holds']:
@@ -767,7 +774,7 @@ def mini_layout(items, job):
                 m['x'], m['y'] = x + pad + (inner - m['w']) / 2, my
                 my += m['h'] + gap_in
             x += f['w'] + gap
-        y += max(f['h'] for f in row) + gap
+            placed.append(f)
     held = {x for f in frames for x in f['holds']}
     hit = lambda a, b: a['x'] < b['x'] + b['w'] and b['x'] < a['x'] + a['w'] and a['y'] < b['y'] + b['h'] and b['y'] < a['y'] + a['h']
     loose = [i for i in items if i['id'] not in held and not i.get('agent') and not i.get('mini') and 'x' in i
@@ -3124,7 +3131,7 @@ class Runner:
                     dx, dy = x - f['x'], lead['y'] - f['y']
                     if abs(dx) > .5 or abs(dy) > .5:
                         for i in items:
-                            if i['id'] == f['id'] or (i.get('agent') == f.get('agent') and i.get('type') not in ('area', 'arrow') and not i.get('mini')):
+                            if i['id'] == f['id'] or (i.get('agent') == f.get('agent') and i.get('type') not in ('area', 'arrow') and not apart(i)):
                                 i['x'] += dx
                                 i['y'] += dy
                         moved = True
@@ -3132,7 +3139,8 @@ class Runner:
             moved = self.job_wrap(root, items, mine) or moved
             wrap = next((i for i in items if i['id'] == 'j' + root['id']), None)
             inside = lambda o, f: o['x'] >= f['x'] - 1 and o['y'] >= f['y'] - 1 and o['x'] + o['w'] <= f['x'] + f['w'] + 1 and o['y'] + o['h'] <= f['y'] + f['h'] + 1
-            block = [i for i in items if 'x' in i and not i.get('mini') and (i.get('agent') in mine or (wrap and not i.get('agent') and i is not wrap and inside(i, wrap)))]   # its frame carries what is in it, as a drag does
+            few = len(root.get('selected') or []) <= 5   # a job about the whole board (18 pictures) must never carry the board with it (2026-12-18)
+            block = [i for i in items if 'x' in i and not apart(i) and (i.get('agent') in mine or (few and wrap and not i.get('agent') and i is not wrap and inside(i, wrap)))]   # its frame carries what is in it, as a drag does
             frames = [i for i in block if i.get('type') == 'area' and i.get('agent') in mine]
             if not frames:
                 return moved
@@ -3182,14 +3190,14 @@ class Runner:
         if not wrap and not root.get('wrap'):
             return False
         parts = [i for i in items if i.get('agent') in mine and i['id'] != wid and 'x' in i and i.get('w') is not None
-                 and not i.get('mini')]   # small frames of content stay where the content is, not with the job
+                 and not apart(i)]   # content put with an item stays where the content is, not with the job
         if not parts:
             return False
         u = float((root.get('lay') or {}).get('u') or 1)
         box = [min(i['x'] for i in parts), min(i['y'] for i in parts), max(i['x'] + i['w'] for i in parts), max(i['y'] + i['h'] for i in parts)]
         near, sel = 600 * u, set(root.get('selected') or [])
-        held = [i for i in items if not i.get('agent') and not i.get('mini') and 'x' in i and i.get('type') != 'arrow' and (
-                (i['id'] in sel and i['x'] < box[2] + near and i['x'] + i['w'] > box[0] - near and i['y'] < box[3] + near and i['y'] + i['h'] > box[1] - near)
+        held = [i for i in items if not i.get('agent') and not apart(i) and 'x' in i and i.get('type') != 'arrow' and (
+                (i['id'] in sel and len(sel) <= 5 and i['x'] < box[2] + near and i['x'] + i['w'] > box[0] - near and i['y'] < box[3] + near and i['y'] + i['h'] > box[1] - near)
                 or (wrap and i.get('type') != 'area' and i['x'] >= wrap['x'] - 1 and i['y'] >= wrap['y'] - 1
                     and i['x'] + i['w'] <= wrap['x'] + wrap['w'] + 1 and i['y'] + i['h'] <= wrap['y'] + wrap['h'] + 1))]
         for i in held:
