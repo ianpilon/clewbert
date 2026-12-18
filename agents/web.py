@@ -252,3 +252,93 @@ def read_code(url, start, count=120):
         out.append('%d  %s' % (n, l[:400]))
         size += len(l)
     return 'Code file %s, statements %d to %d of %d:\n%s' % (url, start, start + len(part) - 1, len(lines), '\n'.join(out))
+
+
+X_POST = re.compile(r'^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/\w+/status/\d+', re.I)
+X_JUNK = {'Post', 'Log in', 'Sign up', 'Log inSign up', 'Conversation', 'Show translation', 'Show more', 'or', 'Views',
+          'Log in or sign up for X', 'See what’s happening and join the conversation', 'Log in with username or email',
+          'Continue with phoneContinue with AppleContinue with Google', 'Relevant people', 'What’s happening'}
+X_COUNT = re.compile(r'^\d[\d.,]*[KMB]?$')
+X_WHEN = re.compile(r'^\d{1,2}:\d{2} [AP]M · .+$')
+X_DATE = re.compile(r'^(?:\d{1,2}[smh]|[A-Z][a-z]{2} \d{1,2}(?:, \d{4})?)$')
+X_VIDEO = re.compile(r'^(?:\d{1,2}:)?\d{1,2}:\d{2}$')
+
+
+def x_entries(lines):
+    """Posts laid out as X shows them to a reader: name, @handle, date, words, counts. As "**who**: words" lines."""
+    out, n = [], 0
+    starts = lambda k: k + 2 < len(lines) and lines[k + 1].startswith('@') and X_DATE.match(lines[k + 2])
+    while n < len(lines):
+        if starts(n):
+            who, said, n = '%s (%s), %s' % (lines[n], lines[n + 1], lines[n + 2]), [], n + 3
+            while n < len(lines) and not starts(n):
+                if X_VIDEO.match(lines[n]):
+                    said.append('(a video, %s)' % lines[n])
+                elif not X_COUNT.match(lines[n]) and lines[n] != 'View media':
+                    said.append(lines[n])
+                n += 1
+            out.append('**%s:** %s' % (who, ' '.join(said) or '(a picture or a video, no words)'))
+        else:
+            n += 1
+    return out
+
+
+def x_post(url, page):
+    """An X post as the page reader got it (a reader not signed in), as clean Markdown: the post once, what it answers,
+    when it was posted and its counts, any video's length, the replies X shows, the author. The raw text repeats the post
+    three times among sign-up lines (Ian's JEPA board, 2026-12-18). Returns (markdown, has_video), or None when it is
+    not an X post page or its layout is not the one known here."""
+    m = X_POST.match(url or '')
+    if not m:
+        return None
+    me = '@' + url.split('/')[3].lower()
+    lines = [l.strip() for l in page.split('\n') if l.strip()]
+    marks = [n for n, l in enumerate(lines) if l == 'What’s happening']
+    if not marks:
+        return None
+    about = lines[lines.index('Relevant people') + 1:marks[-1]] if 'Relevant people' in lines[:marks[-1]] else []
+    about = [re.sub(r'Follow$', '', l) for l in about]
+    body = [l for l in lines[marks[-1] + 1:] if l not in X_JUNK]   # the last copy: what it answers, the post, the replies
+    end = next((n for n, l in enumerate(body) if X_WHEN.match(l)), None)
+    if end is None:
+        return None
+    s = max((n for n in range(1, end) if body[n].lower() == me and not (n + 1 < end and X_DATE.match(body[n + 1]))), default=None)
+    if s is None:   # the main post has no date line under its handle (a post it answers or quotes does)
+        return None
+    name, handle = body[s - 1], body[s]
+    parents = x_entries(body[:s - 1])
+    text, video, n = [], '', s + 1
+    while n < end:
+        l = body[n]
+        if n + 2 < end and body[n + 1].startswith('@') and X_DATE.match(body[n + 2]):   # a post it quotes
+            text.append('> Quoting %s (%s), %s: %s' % (l, body[n + 1], body[n + 2], ' '.join(
+                x for x in body[n + 3:end] if not X_VIDEO.match(x) and x != 'View media')))
+            break
+        if X_VIDEO.match(l):
+            video = l
+        elif l != 'View media':
+            text.append(l)
+        n += 1
+    video = video or next((l for l in body[s:end] if X_VIDEO.match(l)), '')
+    when, rest = body[end].rstrip('·').strip(), body[end + 1:]
+    nums = []
+    while rest and X_COUNT.match(rest[0]):
+        nums.append(rest.pop(0))
+    counts = ''
+    if len(nums) == 5:   # views, then replies, reposts, likes, bookmarks
+        counts = '%s views, %s replies, %s reposts, %s likes, %s bookmarks' % tuple(nums)
+    elif nums:
+        counts = '%s views' % nums[0]
+    replies = x_entries(rest)
+    total = nums[1] if len(nums) == 5 else ''
+    md = '**%s (%s)**, %s%s\n' % (name, handle, when, ' · ' + counts if counts else '')
+    if parents:
+        md += '\n## In reply to\n\n%s\n' % '\n\n'.join(parents)
+    md += '\n## The post\n\n%s\n' % '\n\n'.join(text)
+    if video:
+        md += '\n_The post has a video (%s long)._\n' % video
+    md += '\n## Replies X shows to a reader who is not signed in (%d%s)\n\n%s\n' % (
+        len(replies), ' of %s' % total if total else '', '\n\n'.join(replies) if replies else 'None shown.')
+    if about:
+        md += '\n## About the author\n\n%s\n' % '\n'.join(about)
+    return md, bool(video)

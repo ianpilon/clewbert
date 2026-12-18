@@ -467,8 +467,13 @@ TOOLS = [
          'download and share. To COPY a file or card that is on the board, give from_item = its id and leave text out: the '
          'server copies its whole content, word for word, any size, in this one call (never retype a file yourself). '
          'Otherwise name = a short file name ending in .md and text = the whole file, in Markdown, complete (nothing cut, no "..."). '
-         'The app itself shows every such file as a designed HTML page beside its card: never build a page of a file with make_demo.',
-         {'name': S, 'text': S, 'from_item': S}),
+         'The app itself shows every such file as a designed HTML page beside its card: never build a page of a file with make_demo. '
+         'To COPY a web page (a post, an article), give from_url = its link: the server reads the page and saves all of its text, '
+         'word for word, in this one call (never read a page again to retype it). text, if given with from_url or from_item, is '
+         'added under the copy (for example "## English translation" with your translation). '
+         'above = the id of a board item (a picture, a screenshot, a link card): the file card is put directly above that item, '
+         'where it is on the board, instead of in your task frame. Use it when the person wants each file with its picture.',
+         {'name': S, 'text': S, 'from_item': S, 'from_url': S, 'above': S}),
     tool('make_demo', 'Build a working demo: ONE complete HTML page (its CSS in <style>, its JavaScript in <script>, nothing '
          'else needed) that shows what you found or built. It opens as a live card in your frame, and you get back any '
          'JavaScript errors and what the page shows, so you can fix it: call it again with the same title to replace it. '
@@ -686,6 +691,21 @@ def local_address(url):
         return False
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
+def paragraphs(out):
+    """A transcript in paragraphs of about a minute, each with where it starts."""
+    paras, cur, start = [], [], None
+    for s in out.get('segments') or []:
+        if start is None:
+            start = s['t0']
+        cur.append(s['text'])
+        if s['t1'] - start >= 60 or s['text'].rstrip().endswith(('.', '?', '!')) and s['t1'] - start >= 40:
+            paras.append('[%02d:%02d] %s' % (int(start) // 60, int(start) % 60, ' '.join(cur)))
+            cur, start = [], None
+    if cur:
+        paras.append('[%02d:%02d] %s' % (int(start or 0) // 60, int(start or 0) % 60, ' '.join(cur)))
+    return '\n\n'.join(paras) or out.get('text', '')
+
+
 class Runner:
     """store: read_board(bid), edit_board(bid, fn) -> fn's result (fn changes the board under the server's lock),
     reader: talk.Reader, brief(bid) -> brief dict or None, changed(bid) called after the board is written."""
@@ -702,6 +722,7 @@ class Runner:
         self.runs = {}
         self.apps = {}   # run id -> its connected-app tools this step (see integrations.py)
         self.pages = {}   # job (root run) id -> {url: page text}: a page one teammate read is not fetched again
+        self.videos = {}   # job (root run) id -> {post url: its video's words}, for add_file from_url
         self.q = queue.Queue()
         for fn in sorted(os.listdir(self.dir)):
             if fn.endswith('.json'):
@@ -1237,6 +1258,18 @@ class Runner:
         words = self.frame_words(r) + '\n' + summary
         words += '\n\nFILES AND PICTURES THIS JOB PUT ON THE BOARD (counted by the server; nothing else is there, whatever the notes say): %s' % (
             ', '.join(str(i.get('label') or '') for i in self.job_things(r)) or 'none')
+        mine = {x['id'] for x in self.job_runs(r)}
+        items = self.board_items(r['board'])
+        by = {i['id']: i for i in items}
+        put = ['%s directly above %s (%s)' % (i.get('label'), i['above'], str(by[i['above']].get('url') or by[i['above']].get('label') or by[i['above']]['type'])[:100])
+               for i in items if i.get('agent') in mine and i.get('above') in by]
+        words += '\n\nPLACED ON THE BOARD, NOT IN THE FRAME (checked by the server): %s' % ('; '.join(put) if put else 'nothing')
+        if put:   # files go over pictures: a selected picture left without one is a gap (one of 18 was missed, 2026-12-18)
+            has = {i['above'] for i in items if i.get('agent') in mine and i.get('above')}
+            bare = [i for i in (by.get(x) for x in r.get('selected') or []) if i and i['id'] not in has and i.get('type') in ('img', 'shot', 'link')]
+            if bare:
+                words += '\nSELECTED ITEMS WITH NO FILE ABOVE THEM: %s' % '; '.join(
+                    '%s (%s)' % (i['id'], str(i.get('url') or i.get('label') or i['type'])[:100]) for i in bare)
         kids = [self.runs[c] for c in r.get('children', []) if c in self.runs]
         if not any(x.get('code_repos') or x.get('box') for x in [r] + kids):   # an agent with no code tools said it wrote, ran and committed a script, and passed (2026-12-10)
             words += '\n\nCODE AND COMMANDS (from the server): nobody on this job changed code, ran a command or made a commit. Any note that says so is not true.'
@@ -1907,39 +1940,19 @@ class Runner:
             if not TRANSCRIBE_URL:
                 return 'Not done: no transcriber is set up on this install (TRANSCRIBE_URL). Say so in your frame and finish.'
             self.step(r, 'Transcribing %s' % (url[:80] or (it.get('label') or 'a recording')))
-            try:
-                if url:
-                    body, ctype, headers = json.dumps({'url': url}).encode(), 'application/json', {}
-                else:
-                    src = str(it['src']).rsplit('/', 1)[-1]
-                    with open(os.path.join(os.path.dirname(self.dir), 'files', src), 'rb') as f:
-                        body = f.read()
-                    ctype, headers = ('video/mp4' if src.endswith(('mp4', 'mov', 'webm', 'mkv')) else 'audio/x'), {'X-Name': (it.get('label') or src)[:120]}
-                req = urllib.request.Request(TRANSCRIBE_URL + '/transcribe', data=body, headers=dict({'Content-Type': ctype}, **headers), method='POST')
-                with urllib.request.urlopen(req, timeout=3600) as resp:
-                    out = json.loads(resp.read().decode())
-            except urllib.error.HTTPError as e:
-                try:
-                    msg = json.loads(e.read().decode()).get('error', '')
-                except Exception:
-                    msg = str(e)
-                return 'Not done: the transcriber said: %s. Say so in your frame and finish; do not look for captions elsewhere.' % str(msg)[:300]
-            except (OSError, ValueError) as e:
-                return 'Not done: the transcriber could not be reached (%s). Say so in your frame and finish; do not look for captions elsewhere.' % str(e)[:200]
+            if url:
+                out, err = self.whisper(json.dumps({'url': url}).encode(), 'application/json', {})
+            else:
+                src = str(it['src']).rsplit('/', 1)[-1]
+                with open(os.path.join(os.path.dirname(self.dir), 'files', src), 'rb') as f:
+                    body = f.read()
+                out, err = self.whisper(body, ('video/mp4' if src.endswith(('mp4', 'mov', 'webm', 'mkv')) else 'audio/x'), {'X-Name': (it.get('label') or src)[:120]})
+            if err:
+                return 'Not done: %s. Say so in your frame and finish; do not look for captions elsewhere.' % err
             title = ' '.join(str(out.get('title') or a.get('name') or 'Transcript').split())[:120]
             mins = int(out.get('duration_s') or 0) // 60
-            paras, cur, start = [], [], None
-            for s in out.get('segments') or []:   # paragraphs of about a minute, each with where it starts
-                if start is None:
-                    start = s['t0']
-                cur.append(s['text'])
-                if s['t1'] - start >= 60 or s['text'].rstrip().endswith(('.', '?', '!')) and s['t1'] - start >= 40:
-                    paras.append('[%02d:%02d] %s' % (int(start) // 60, int(start) % 60, ' '.join(cur)))
-                    cur, start = [], None
-            if cur:
-                paras.append('[%02d:%02d] %s' % (int(start or 0) // 60, int(start or 0) % 60, ' '.join(cur)))
             md = '# %s\n\nTranscript, %d min%s. Made by speech recognition (whisper large-v3-turbo), so a few words may be misheard.\n\n%s\n' % (
-                title, mins, ', from %s' % url if url else '', '\n\n'.join(paras) or out.get('text', ''))
+                title, mins, ', from %s' % url if url else '', paragraphs(out))
             made = self.add_file(r, str(a.get('name') or '') or title + ' - transcript.md', md)
             return ('Transcribed "%s" (%d min of audio, %d words) into the file %s in your frame; it is the whole thing. Say its name in your summary.'
                     % (title, mins, len(out.get('text', '').split()), made['label'])) if made else 'Not done: the frame is gone.'
@@ -1971,6 +1984,19 @@ class Runner:
             u = r['lay']['u']
             it = self.place(r, {'type': 'img', 'src': 'api/images/' + fn, 'label': label, 'ratio': h / w}, 480 * u, 480 * u * h / w, wide=True)
             return ('Made the picture "%s" (%dx%d) in your frame. Say in your summary what it shows.' % (label, w, h)) if it else 'Not done: the frame is gone.'
+        if name == 'add_file' and a.get('above'):   # the first file over a linked picture is the copy of its own link
+            items = self.board_items(r['board'])
+            target = next((i for i in items if i['id'] == str(a.get('above')).strip('[] ')), None)
+            link = str((target or {}).get('url') or '')
+            bare = lambda u: re.sub(r'^https?://(www\.|mobile\.)?', '', str(u or '').split('?')[0].split('#')[0]).rstrip('/').lower()
+            if (re.match(r'https?://', link) and bare(a.get('from_url')) != bare(link)
+                    and not any(i.get('above') == target['id'] and i.get('agent') == r['id'] for i in items)
+                    and target['id'] not in r.setdefault('told_from_url', [])):   # a model retyped 19 pages, then copied X embed codes (2026-12-18)
+                r['told_from_url'].append(target['id'])
+                return ('Not added: %s links to %s, so the file over it is first the copy of that page: add_file '
+                        'from_url="%s" above="%s". The server saves it whole, cleaned, with the words of any video in it. Put a '
+                        'translation or notes in text; they go under the copy. After that, more files over the same item '
+                        '(a page it links to) stack above it.' % (target['id'], link, link, target['id']))
         if name == 'add_file' and a.get('from_item'):   # a copy of a board item, made by the server: no model retypes a file (2026-11-05)
             it = next((i for i in self.board_items(r['board']) if i['id'] == a.get('from_item')), None)
             if not it:
@@ -1978,9 +2004,54 @@ class Runner:
             text, label = self.item_text(it)
             if len(text) < 2:
                 return 'Not added: that item has no words to copy.'
-            out = self.add_file(r, str(a.get('name') or '') or re.sub(r'\.[a-z0-9]{1,5}$', '', label, flags=re.I) + '.md', text)
-            return ('Copied %s whole into the file %s (%d words) in your frame; nothing is missing from it. Say its name in your '
-                    'summary.' % (it['id'], out['label'], len(text.split()))) if out else 'Not added: the frame is gone.'
+            extra = str(a.get('text') or '').strip()
+            out = self.add_file(r, str(a.get('name') or '') or re.sub(r'\.[a-z0-9]{1,5}$', '', label, flags=re.I) + '.md',
+                                text + ('\n\n' + extra if extra else ''), a.get('above'))
+            if isinstance(out, str):
+                return out
+            return ('Copied %s whole into the file %s (%d words) %s; nothing is missing from it. Say its name in your '
+                    'summary.' % (it['id'], out['label'], len(text.split()), self.where(out, a))) if out else 'Not added: the frame is gone.'
+        if name == 'add_file' and a.get('from_url'):   # a copy of a web page, made by the server: a model that retyped 18 X posts re-read them 289 times (2026-12-17)
+            url = str(a.get('from_url')).strip()
+            if not re.match(r'https?://', url):
+                return 'Not added: from_url must be a web link (https://...).'
+            page = self.read_page(r, url, whole=True)
+            if not self.pages.get(self.root(r)['id'], {}).get(url):   # turned away, blocked or empty: the reader's own answer says why
+                return 'Not added: %s' % page
+            title, _, body = page.partition('\n')
+            title = ' '.join(title.split())[:150]
+            post = web.x_post(url, body)   # an X post: the post once, what it answers, its replies, without the sign-up lines
+            if post:
+                body, video = post
+                if video:   # the video's words, once per job, so a second call (adding a translation) does not transcribe again
+                    said = self.videos.setdefault(self.root(r)['id'], {})
+                    if url not in said:
+                        self.step(r, 'Transcribing the video in %s' % url[:80])
+                        out, err = self.whisper(json.dumps({'url': url}).encode(), 'application/json', {})
+                        heard = ' '.join(str((out or {}).get('text') or '').split())
+                        if not out:
+                            said[url] = '## The video\n\nIts words could not be taken: %s.' % err
+                        elif len(heard.split()) < max(6, float(out.get('duration_s') or 0) / 10) and len(heard) < 60:   # music or silence: whisper makes up a line ("We'll be right back.")
+                            said[url] = ('## The video\n\nThe video has little or no speech. The speech recognizer heard only "%s", '
+                                         'which may be a mishearing of music or noise.' % heard)
+                        else:
+                            said[url] = '## Words spoken in the video (speech recognition, in the language spoken)\n\n%s' % paragraphs(out)
+                    body += '\n' + said[url] + '\n'
+            extra = str(a.get('text') or '').strip()
+            text = '# %s\n\nSource: %s\n\n%s%s' % (title or url, url, body.strip(), '\n\n' + extra if extra else '')
+            out = self.add_file(r, str(a.get('name') or '') or (title or 'page')[:50] + '.md', text, a.get('above'))
+            if isinstance(out, str):
+                return out
+            if not out:
+                return 'Not added: the frame is gone.'
+            letters = re.findall(r'[^\W\d_]', body)
+            foreign = letters and sum(1 for c in letters if ord(c) > 0x2E7F) > len(letters) * 0.3   # mostly Chinese, Japanese or Korean
+            return ('Copied the page whole into the file %s (%d words) %s, as the page showed it to a reader who is not signed in%s. '
+                    'Say its name in your summary.%s' % (
+                        out['label'], len(body.split()), self.where(out, a), ', with the words spoken in its video' if post and post[1] else '',
+                        '' if extra or not foreign else ' Most of it is not in English: call add_file again with the same name, '
+                        'from_url and above, and text = "## English translation" followed by your English translation of the post, '
+                        'the replies and the video\'s words. The file is replaced, not added twice.'))
         if name == 'add_file':   # a real file on the board, made from the agent's own words (2026-11-05)
             text = str(a.get('text') or '').strip()
             if len(text) < 2:
@@ -1988,8 +2059,10 @@ class Runner:
             cut = CUT_LINE.search(text)   # dots standing in for left-out text; dots inside a sentence or a quote are fine (a finished report was refused 5 times for one quoted "...", 2026-12-11)
             if cut:
                 return 'Not added: this line of the file is only "...", which stands for text left out: "%s". Write what belongs there, nothing cut.' % cut.group(0).strip()[:80]
-            it = self.add_file(r, str(a.get('name') or ''), text)
-            return ('Made the file %s (%d characters) in your frame, and the app put the same file as an HTML page beside it (never build that page yourself). Say the file\'s name in your summary.' % (it['label'], len(text))) if it else 'Not added: the frame is gone.'
+            it = self.add_file(r, str(a.get('name') or ''), text, a.get('above'))
+            if isinstance(it, str):
+                return it
+            return ('Made the file %s (%d characters) %s, and the app put the same file as an HTML page in your frame (never build that page yourself). Say the file\'s name in your summary.' % (it['label'], len(text), self.where(it, a))) if it else 'Not added: the frame is gone.'
         if name in ('add_card', 'add_note', 'add_text', 'add_file', 'add_link', 'make_demo') and r.get('drafted'):   # the preview + Publish card are the hand-back (a writer kept adding its own draft card, 2026-11-06)
             return 'Not added: the draft as Substack holds it and its Publish card are already in your frame, and nothing more goes on the board about it. Call finish.'
         if name == 'add_card':   # a card is a note with a title line: the same checks, then drawn as a card
@@ -2371,7 +2444,7 @@ class Runner:
         self.saw(r, page['url'] + ' ' + ' '.join(e.get('href') or '' for e in page['elements']))
         return browser_text(page)
 
-    def read_page(self, r, url):
+    def read_page(self, r, url, whole=False):
         """A web page as text, the fastest way that works: a plain read (under a second); Lightpanda when the plain read
         is turned away or comes back nearly empty (a page that needs its JavaScript); a site that turns both away is
         remembered as blocked for the whole job. A page any teammate already read comes from memory, as a free step."""
@@ -2380,6 +2453,12 @@ class Runner:
         r['focus'] = r['frame']
         kept = self.pages.setdefault(self.root(r)['id'], {})
         if url in kept:
+            seen = self.root(r).setdefault('rereads', {})
+            seen[url] = seen.get(url, 0) + (0 if whole else 1)
+            if seen[url] > 2:   # one job read the same 19 X posts 289 times to retype them (2026-12-17)
+                self.step(r, 'Refused to read %s again' % url[:110])
+                return ('Not read again: you have read this page %d times in this job. To copy it, call add_file with '
+                        'from_url (the server saves it whole). Otherwise write what you have and go on.' % (seen[url] + 1))
             r['_free'] = True
             r.setdefault('read_urls', []).append(url)
             self.step(r, 'Read %s (read earlier in this job)' % url[:110])
@@ -2687,17 +2766,25 @@ class Runner:
         # the board's own frames only: "the 2026 frame" once matched an agent's task frame titled "...the 2026 frame..."
         frames = [i for i in items if i.get('type') == 'area' and not i.get('agent')]
         ref = ' '.join(ref.split()).lower()
-        hit = next((f for f in frames if f['id'].lower() == ref or ' '.join((f.get('text') or '').split()).lower() == ref), None)
+        same = lambda f: f['id'].lower() == ref or ' '.join((f.get('text') or '').split()).lower() == ref
+        hit = next((f for f in frames if same(f)), None)
         words = set(re.findall(r'[a-z0-9]+', ref)) - {'the', 'frame', 'a', 'of', 'in', 'board'}
         score = lambda f: len(words & set(re.findall(r'[a-z0-9]+', (f.get('text') or '').lower())))
-        return hit or max((f for f in frames if score(f)), key=score, default=None)
+        # an agent's frame only by its exact id or title: on a board where every frame was an agent's, the list was empty
+        # and read_frame could never answer (2026-12-18, JEPA board)
+        return hit or max((f for f in frames if score(f)), key=score, default=None) or next(
+            (i for i in items if i.get('type') == 'area' and i.get('agent') and same(i)), None)
 
     def read_frame(self, r, ref):
         items = self.board_items(r['board'])
         f = self.frame_called(items, ref)
         if not f:
-            return 'No frame called that. Frames on this board: %s.' % '; '.join(
-                '"%s" (%s)' % ((i.get('text') or '')[:60], i['id']) for i in items if i.get('type') == 'area' and not i.get('agent'))[:3000]
+            mine = [i for i in items if i.get('type') == 'area' and not i.get('agent')]
+            theirs = [i for i in items if i.get('type') == 'area' and i.get('agent')]
+            name = lambda fs: '; '.join('"%s" (%s)' % ((i.get('text') or '')[:60], i['id']) for i in fs)[:3000]
+            return ('No frame called that. ' + ('The person\'s frames on this board: %s.' % name(mine) if mine else
+                    'The person made no frames on this board: the items sit loose on it, so use search_board and read_item, '
+                    'or group_items without reading a frame.') + (' Frames agents made: %s.' % name(theirs) if theirs else ''))
         if f['id'] not in r.setdefault('read_frames', []):
             r['read_frames'].append(f['id'])
         st = talk.stacks([i for i in items if talk.inside(f, i)])
@@ -2718,7 +2805,7 @@ class Runner:
         """Move board items (and what is stacked under them) into a new titled frame in the run's frame."""
         if not title or not isinstance(ids, list) or not ids:
             return 'Not done: give the group a title and the ids of the items to put in it.'
-        if not r.get('read_frames'):   # grouping from a few search hits once left 50 of 60 items behind
+        if not r.get('read_frames') and any(i.get('type') == 'area' and not i.get('agent') for i in self.board_items(r['board'])):   # grouping from a few search hits once left 50 of 60 items behind; a board with no frames of the person's has none to read (2026-12-18)
             return 'Not done: first read the whole frame with read_frame, so every item in it gets a group.'
         items = self.board_items(r['board'])
         by_id = {i['id']: i for i in items}
@@ -2851,6 +2938,41 @@ class Runner:
             self.changed(r['board'])
         return new
 
+    def place_above(self, r, item, target_id):
+        """Put a new item directly above a board item, as wide as it and stacked on it (talk.stacks reads the two as one
+        entry), not in the run's frame. Its height fits the free space over the item, so it does not cover what is above."""
+        def put(board):
+            items = board.get('items') or []
+            t = next((i for i in items if i['id'] == target_id), None)
+            if not t:
+                return None
+            old = next((i for i in items if i.get('above') == target_id and i.get('agent') == r['id'] and i.get('label') == item.get('label')), None)
+            if old:   # the same file again (with a translation added): replaced where it is, not stacked twice
+                old.update(item)
+                return old
+            while True:   # a second file over the same item goes above the first: the stack grows up
+                top = next((i for i in items if i.get('above') == target_id and i.get('agent') and abs(i['x'] - t['x']) < 1
+                            and 0 <= t['y'] - (i['y'] + i['h']) <= 16), None)
+                if not top:
+                    break
+                t = top
+            gap, w = 8, t['w']
+            over = [i['y'] + i['h'] for i in items if i is not t and i.get('type') not in ('area', 'arrow')
+                    and i['x'] < t['x'] + w and i['x'] + i['w'] > t['x'] and i['y'] + i['h'] <= t['y']]
+            free = t['y'] - max(over) - 2 * gap if over else float('inf')
+            h = max(w * 0.5, min(w * 340 / 260, free))
+            new = dict(item, id='a' + secrets.token_hex(5), agent=r['id'], above=target_id, x=t['x'], y=t['y'] - gap - h, w=w, h=h,
+                       z=max([i.get('z', 1) for i in items] + [1]) + 1)
+            new['why'] = {'by': (r.get('member') or {}).get('name') or 'An agent', 'task': r['task'][:400],
+                          'asked': self.root(r)['task'][:400] if r.get('parent') else '', 'when': now_ms(), 'run': r['id']}
+            items.append(new)
+            return new
+        new = self.store.edit_board(r['board'], put)
+        if new:
+            r['focus'] = new['id']
+            self.changed(r['board'])
+        return new
+
     def job_runs(self, r):
         """This run and every part under it, oldest first."""
         out = [r]
@@ -2888,7 +3010,7 @@ class Runner:
                     dx, dy = x - f['x'], lead['y'] - f['y']
                     if abs(dx) > .5 or abs(dy) > .5:
                         for i in items:
-                            if i['id'] == f['id'] or (i.get('agent') == f.get('agent') and i.get('type') not in ('area', 'arrow')):
+                            if i['id'] == f['id'] or (i.get('agent') == f.get('agent') and i.get('type') not in ('area', 'arrow') and not i.get('above')):
                                 i['x'] += dx
                                 i['y'] += dy
                         moved = True
@@ -2896,7 +3018,9 @@ class Runner:
             moved = self.job_wrap(root, items, mine) or moved
             wrap = next((i for i in items if i['id'] == 'j' + root['id']), None)
             inside = lambda o, f: o['x'] >= f['x'] - 1 and o['y'] >= f['y'] - 1 and o['x'] + o['w'] <= f['x'] + f['w'] + 1 and o['y'] + o['h'] <= f['y'] + f['h'] + 1
-            block = [i for i in items if 'x' in i and (i.get('agent') in mine or (wrap and not i.get('agent') and i is not wrap and inside(i, wrap)))]   # its frame carries what is in it, as a drag does
+            block = [i for i in items if 'x' in i and not i.get('above') and (i.get('agent') in mine or (wrap and not i.get('agent') and i is not wrap and inside(i, wrap)))]   # its frame carries what is in it, as a drag does
+            held = {i['id'] for i in block}
+            block += [i for i in items if i.get('above') in held]   # a file put over a picture moves only when its picture does
             frames = [i for i in block if i.get('type') == 'area' and i.get('agent') in mine]
             if not frames:
                 return moved
@@ -2945,7 +3069,8 @@ class Runner:
         wrap = next((i for i in items if i['id'] == wid), None)
         if not wrap and not root.get('wrap'):
             return False
-        parts = [i for i in items if i.get('agent') in mine and i['id'] != wid and 'x' in i and i.get('w') is not None]
+        parts = [i for i in items if i.get('agent') in mine and i['id'] != wid and 'x' in i and i.get('w') is not None
+                 and not i.get('above')]   # a file put over its picture stays with the picture, not the job
         if not parts:
             return False
         u = float((root.get('lay') or {}).get('u') or 1)
@@ -3022,9 +3147,33 @@ class Runner:
             words = words[len(label):].strip()
         return words.strip(), label
 
-    def add_file(self, r, name, text):
+    def whisper(self, body, ctype, headers):
+        """Words of a video or recording from the speech recognizer on the GX10: (its answer, None) or (None, what went wrong)."""
+        try:
+            req = urllib.request.Request(TRANSCRIBE_URL + '/transcribe', data=body, headers=dict({'Content-Type': ctype}, **headers), method='POST')
+            with urllib.request.urlopen(req, timeout=3600) as resp:
+                return json.loads(resp.read().decode()), None
+        except urllib.error.HTTPError as e:
+            try:
+                msg = json.loads(e.read().decode()).get('error', '')
+            except Exception:
+                msg = str(e)
+            return None, 'the transcriber said: %s' % str(msg)[:300]
+        except (OSError, ValueError) as e:
+            return None, 'the transcriber could not be reached (%s)' % str(e)[:200]
+
+    def where(self, card, a):
+        return 'directly above %s' % card['above'] if card.get('above') else 'in your frame'
+
+    def add_file(self, r, name, text, above=None):
         """A Markdown file made by an agent: kept content-addressed with the dropped files, its words kept for search, and a
-        file card for it in the run's frame (the same card a dropped .md gets)."""
+        file card for it in the run's frame (the same card a dropped .md gets), or right above a board item when `above`
+        names one (Ian: each post's copy over its screenshot, 2026-12-18). A bad `above` is a sentence, nothing made."""
+        above = str(above or '').strip('[] ')
+        if above:
+            target = next((i for i in self.board_items(r['board']) if i['id'] == above), None)
+            if not target or target.get('type') in ('area', 'arrow'):
+                return 'Not added: there is no item %s to put the file above (give the id of a picture, screenshot or card).' % above
         name = re.sub(r'[\\/:*?"<>|]+', '-', ' '.join(name.split())).strip(' .-')[:60] or 'file'
         if not name.lower().endswith('.md'):
             name = re.sub(r'\.[a-z0-9]{1,5}$', '', name, flags=re.I) + '.md'
@@ -3046,8 +3195,9 @@ class Runner:
         except (OSError, AttributeError):
             pass
         u = r['lay']['u']
-        card = self.place(r, {'type': 'file', 'label': name, 'src': 'api/files/' + fn, 'mime': 'text/markdown', 'size': len(data),
-                              'preview': re.sub(r'[ \t]+', ' ', text[:600]).strip()}, 260 * u, 340 * u)
+        item = {'type': 'file', 'label': name, 'src': 'api/files/' + fn, 'mime': 'text/markdown', 'size': len(data),
+                'preview': re.sub(r'[ \t]+', ' ', text[:600]).strip()}
+        card = self.place_above(r, item, above) if above else self.place(r, item, 260 * u, 340 * u)
         if card:
             self.file_page(r, name, text)
         return card
