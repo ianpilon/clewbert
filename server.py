@@ -1095,7 +1095,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ['api', 'push', 'key']:
             return self.reply(200, {'key': PUSH.public}) if PUSH else self.reply(503, NO_PUSH)
         if len(parts) == 3 and parts[:2] == ['api', 'teams'] and BOARD_ID.match(parts[2]):
-            return self.reply(200, dict(RUNNER.team(parts[2]), starters=agents.STARTERS))
+            return self.reply(200, dict(RUNNER.team(parts[2]), starters=agents.STARTERS, teams_on=models.flag('teams')))
         if parts == ['api', 'widget', 'hint']:   # the page, coming to the front: did the widget just ask for the search box or the voice?
             hint = WIDGET_HINT[1] if time.time() - WIDGET_HINT[0] < 30 else ''
             WIDGET_HINT[:] = [0, '']
@@ -1547,6 +1547,21 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return self.reply(404, {'error': 'no such board'})
             return self.reply(201, {'run': r['id'], 'frame': r['frame']})
+        if len(parts) == 4 and parts[:2] == ['api', 'agents'] and parts[3] == 'card' and BOARD_ID.match(parts[2]):
+            # one card handed to one teammate: what should be true on it; the teammate rewrites that card (2026-12-18)
+            req = json.loads(self.read_body())
+            task, card = ' '.join(str(req.get('task') or '').split()), str(req.get('card') or '')
+            team = RUNNER.team(parts[2])['members']
+            member = next((m for m in team if m.get('id') == req.get('member')), None)
+            if not task or not card or not member:
+                return self.reply(400, {'error': 'Say what should be true on the card, and pick a teammate.'})
+            try:
+                r = RUNNER.start(parts[2], task, [card], member=member, card=card, ask=task)
+            except FileNotFoundError:
+                return self.reply(404, {'error': 'no such board'})
+            except KeyError:
+                return self.reply(404, {'error': 'That card is not on the board any more.'})
+            return self.reply(201, {'run': r['id'], 'card': card})
         if parts == ['api', 'voicelog']:   # the page reports what happened to the microphone (it dropped out, came back)
             info = json.loads(self.read_body()[:4000] or b'{}')
             print('%s voice %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), json.dumps(info)[:600]), flush=True)
@@ -2122,6 +2137,19 @@ class Handler(BaseHTTPRequestHandler):
                 if it and any(abs(it.get('x', 0) - ox) < .5 and abs(it.get('y', 0) - oy) < .5 for ox, oy in olds):
                     it.update(x=new['x'], y=new['y'], z=new.get('z', it.get('z')), w=new.get('w', it.get('w')), h=new.get('h', it.get('h')))
                     kept = True
+            # a page that has not seen a change made here (a card an agent rewrote, an answered question) sends the old values: keep the change
+            edits = {k: v for k, v in (EDITED.get(bid) or {}).items() if time.time() - v[2] < 900}
+            EDITED[bid] = edits
+            for k, (olds, new, _) in edits.items():
+                it = sent.get(k)
+                if it and any(all(it.get(f) == o.get(f) for f in o) for o in olds):
+                    it.update(new)
+                    kept = True
+            gone_here = {k: t for k, t in (GONE.get(bid) or {}).items() if time.time() - t < 900}
+            GONE[bid] = gone_here
+            if gone_here and any(k in sent for k in gone_here):
+                req['items'] = [i for i in req['items'] if not (isinstance(i, dict) and i.get('id') in gone_here)]
+                kept = True
             # when each item first arrived: an item this board has not had is stamped now (added by hand), and a page that
             # never saw a stamp or a record does not wipe it (records of why began on October 31, 2026)
             stored = {i['id']: i for i in board.get('items') or [] if isinstance(i, dict) and i.get('id')}
@@ -3009,6 +3037,86 @@ def edit_board(bid, fn):
     return out
 
 
+EDITED = {}   # board -> {item: ([old values], new values, when)}: changes made here to an item a page may still show as it was
+GONE = {}     # board -> {item: when}: items taken away here, which a page that has not refreshed yet would send back
+
+
+def edit_item(bid, iid, fields):
+    """Change some fields of one item (an agent rewriting the card it was handed, an answered question): kept when a page
+    that still shows the old values saves, and every open copy is told to fetch the board. -> False when it is gone."""
+    with LOCK:
+        board = read_board(bid)
+        it = next((i for i in board.get('items') or [] if i.get('id') == iid), None)
+        if not it:
+            return False
+        old = {k: it.get(k) for k in fields}
+        it.update(fields)
+        board['updated'] = now_ms()
+        write_json(board_path(bid), board)
+        mine = EDITED.setdefault(bid, {})
+        olds = mine[iid][0] if iid in mine and time.time() - mine[iid][2] < 900 else []
+        mine[iid] = ([o for o in olds if o != fields] + [old], dict((mine[iid][1] if iid in mine and olds else {}), **fields), time.time())
+    BRIEFER.touch(bid)
+    live_send(bid, {'kind': 'saved', 'updated': board['updated']}, '')
+    return True
+
+
+def remove_items(bid, ids):
+    """Take items off a board (a card job's answered questions): a page that still shows them does not bring them back."""
+    ids = set(ids)
+    if not ids:
+        return
+    with LOCK:
+        board = read_board(bid)
+        board['items'] = [i for i in board.get('items') or [] if i.get('id') not in ids]
+        board['updated'] = now_ms()
+        write_json(board_path(bid), board)
+        GONE.setdefault(bid, {}).update({i: time.time() for i in ids})
+    live_send(bid, {'kind': 'saved', 'updated': board['updated']}, '')
+
+
+def truth_words(facts):
+    """The "What's true" card as plain text, for search, the voice and the board brief."""
+    done = [f['text'] for f in facts if not f.get('open')]
+    open_ = [f['text'] for f in facts if f.get('open')]
+    return "What's true on this board\n" + '\n'.join('- ' + t for t in done) + ('\nNot decided yet\n' + '\n'.join('- ' + t for t in open_) if open_ else '')
+
+
+def add_truth(bid, new, limit):
+    """Lines a finished job settled, onto the board's "What's true on this board" card; the card is made the first time,
+    left of everything at the top of the board. The oldest lines go past the limit."""
+    with LOCK:
+        board = read_board(bid)
+        items = board.get('items') or []
+        t = next((i for i in items if i.get('truth')), None)
+        if not t:
+            u = agents.board_unit(board)
+            its = [i for i in items if 'x' in i and i.get('type') != 'arrow']
+            fss = sorted(float(i['fs']) for i in its if i.get('type') == 'note' and i.get('fs') and not i.get('agent'))
+            fs = max(16 * u, .8 * fss[len(fss) // 2]) if fss else 16 * u   # the size of the board's own cards, so it reads beside them
+            w = max(470 * u, 24 * fs)
+            x = (min(i['x'] for i in its) - w - 120 * u) if its else 100
+            y = min(i['y'] for i in its) if its else 100
+            t = {'id': 't' + secrets.token_hex(5), 'type': 'note', 'truth': True, 'agent': 'truth', 'color': 'none', 'fill': '#ffffff',
+                 'grow': 'h', 'fs': fs, 'x': x, 'y': y, 'w': w, 'h': 300 * u, 'z': max([i.get('z', 1) for i in items] + [1]) + 1,
+                 'facts': [], 'added': now_ms()}
+            items.append(t)
+            board['items'] = items
+            old = None
+        else:
+            old = {'facts': t.get('facts'), 'text': t.get('text')}
+        t['facts'] = ((t.get('facts') or []) + new)[-limit:]
+        t['text'] = truth_words(t['facts'])
+        board['updated'] = now_ms()
+        write_json(board_path(bid), board)
+        if old:
+            mine = EDITED.setdefault(bid, {})
+            olds = mine[t['id']][0] if t['id'] in mine and time.time() - mine[t['id']][2] < 900 else []
+            mine[t['id']] = (olds + [old], {'facts': t['facts'], 'text': t['text']}, time.time())
+    BRIEFER.touch(bid)
+    live_send(bid, {'kind': 'saved', 'updated': board['updated']}, '')
+
+
 CLIP_URL = os.environ.get('CLIP_URL', 'http://100.108.156.8:8097').rstrip('/')   # the media service on the training GX10 (transcribe/serve.py there)
 CLIPS_Q = queue.Queue()
 
@@ -3089,6 +3197,7 @@ BRIEFER = briefs.Briefer(DATA, READER, read_board, lambda: [b['id'] for b in sor
 
 rules_board()   # made once, with the rules the user has already given
 RUNNER = agents.Runner(DATA, type('Store', (), {'read_board': staticmethod(read_board), 'edit_board': staticmethod(edit_board),
+                                                'edit_item': staticmethod(edit_item), 'remove_items': staticmethod(remove_items), 'add_truth': staticmethod(add_truth),
                                                 'keep_file': staticmethod(finish_upload), 'attachment_item': staticmethod(attachment_item)}),   # a file an engineer brings from its computer is kept like a dropped one
                        READER, BRIEFER.load, BRIEFER.touch)
 threading.Thread(target=settle_published_drafts, daemon=True).start()   # waiting "publish?" questions already settled by hand (2026-11-08)

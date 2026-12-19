@@ -719,7 +719,7 @@ def ask_model(question, history, entries, scope, stable='', on_answer=None):
         many = scope == 'all' or scope.startswith('space:')
         where = ' | '.join(x for x in (('space: ' + e['spaceName']) if many and e.get('spaceName') else '', ('board: ' + e['boardName']) if many and e['boardName'] else '', ('in frame: ' + e['frame']) if e['frame'] else '') if x)
         lines.append('[%d] %s%s\n%s' % (n, e['kind'], (' (' + where + ')') if where else '', e['text']))
-    msgs = [{'role': 'system', 'content': SYSTEM + skills.text('assistant') + ('\n\nMAP OF IAN\'S SPACES AND BOARDS (every space, with its boards by name):\n' + stable if stable else '')}]
+    msgs = [{'role': 'system', 'content': SYSTEM + skills.text('assistant') + ('\n\nMAP OF THE USER\'S SPACES AND BOARDS (every space, with its boards by name):\n' + stable if stable else '')}]
     for h in history[-3:]:
         msgs += [{'role': 'user', 'content': h['q']}, {'role': 'assistant', 'content': json.dumps({'answer': h['a'], **(h.get('did') or {})})}]
     msgs.append({'role': 'user', 'content': '%s\n\nBOARD ITEMS:\n%s\n\nQUESTION: %s' % (scope_line(scope), '\n\n'.join(lines), question)})

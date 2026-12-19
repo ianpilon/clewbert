@@ -648,6 +648,8 @@
   @keyframes agpulse{50%{opacity:.25}}
   .cv-agentmark{position:absolute;z-index:999999;pointer-events:none;display:flex;align-items:center;gap:calc(4px / var(--zs,1));transform:translate(-30%,-130%);transition:left .5s,top .5s}
   .cv-agentmark.inframe{transform:none}
+  .cv-agentmark.oncard{transform:translate(calc(-12px / var(--zs,1)),calc(-10px / var(--zs,1)))}
+  .cv-agentmark.oncard b{max-width:calc(320px / var(--zs,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .cv-web .frame{display:flex;flex-direction:column;background:var(--card);border-radius:calc(8px / var(--zs,1));overflow:hidden}
   .cv-web .webbar{display:flex;align-items:center;gap:.6em;padding:.5em .8em;font-size:calc(12px / var(--zs,1));background:var(--hover);border-bottom:1px solid var(--border);white-space:nowrap;cursor:grab}
   .cv-web .webbar i{width:.6em;height:.6em;border-radius:50%;background:#3b82f6;flex:0 0 auto}
@@ -701,6 +703,76 @@
   .cv-agentmark b{font-size:calc(11px / var(--zs,1));background:#1d4ed8;color:#fff;padding:calc(1px / var(--zs,1)) calc(6px / var(--zs,1));border-radius:calc(8px / var(--zs,1));font-weight:600}
   .cv-note .askf{display:none;position:absolute;left:7%;right:7%;bottom:7%;gap:4%}
   .cv-note.asking .askf{display:flex}
+  /* a card handed to a teammate (2026-12-18): the people button on the selected card, the list, the working card, its steps */
+  .cv-item .cv-hand{position:absolute;--b:28px;top:calc(var(--b) / -2 / var(--zs,1));right:calc(var(--b) * .8 / var(--zs,1));width:calc(var(--b) / var(--zs,1));height:calc(var(--b) / var(--zs,1));border-radius:calc(8px / var(--zs,1));border:calc(1px / var(--zs,1)) solid var(--border);background:var(--card);color:var(--ink);display:none;place-items:center;box-shadow:var(--shadow);padding:0;cursor:pointer;z-index:5}
+  .cv-item .cv-hand svg{width:calc(var(--b) * .58 / var(--zs,1));height:calc(var(--b) * .58 / var(--zs,1))}
+  .cv-item.sel .cv-hand{display:grid}
+  .cv-item .cv-hand.on,.cv-item .cv-hand:hover{background:var(--ink);color:var(--on-primary);border-color:var(--ink)}
+  .cv-world.multi .cv-item .cv-hand,.guest .cv-item .cv-hand{display:none!important}
+  @media (pointer:coarse){.cv-item .cv-hand{--b:44px}}
+  #cvHand{position:fixed;z-index:2147483600;background:var(--card);color:var(--ink);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px rgba(16,20,28,.16);padding:8px;width:min(360px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;font-size:13px}
+  #cvHand[hidden]{display:none}
+  #cvHand h4{margin:4px 8px 8px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.04em}
+  #cvHand .hrow{display:flex;gap:12px;align-items:center;padding:9px 8px;border-radius:9px;cursor:pointer;width:100%;text-align:left;background:none;border:0;color:inherit;font:inherit}
+  #cvHand .hrow:hover,#cvHand .hrow:focus-visible{background:var(--hover);outline:none}
+  #cvHand .ht b{display:block;font-size:14px;font-weight:600}
+  #cvHand .ht span{display:block;font-size:12px;color:var(--muted);line-height:1.35}
+  #cvHand .sep{height:1px;background:var(--border);margin:6px 4px}
+  .hav{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:600;font-size:13px;flex:none}
+  .hav svg{width:16px;height:16px}
+  #cvHand .hchip{display:inline-flex;gap:8px;align-items:center;font-size:14px;font-weight:600;border-radius:99px;padding:4px 12px 4px 4px;color:#fff}
+  #cvHand .hchip .hav{width:24px;height:24px;font-size:11px;box-shadow:0 0 0 2px rgba(255,255,255,.9)}
+  #cvHand label{display:block;font-size:12px;color:var(--muted);margin:10px 0 6px}
+  #cvHand textarea{display:block;width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font:inherit;font-size:14px;line-height:1.45;min-height:76px;resize:vertical;background:var(--soft);color:var(--ink)}
+  #cvHand .hnote{font-size:12px;color:var(--muted);margin:8px 0 12px}
+  #cvHand .hgo{background:var(--primary);color:var(--on-primary);border:0;border-radius:9px;padding:8px 16px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+  #cvHand .hgo:disabled{opacity:.5}
+  #cvHand .hno{background:none;border:0;color:var(--muted);padding:8px 12px;font:inherit;font-size:14px;cursor:pointer}
+  #cvHand .herr{color:var(--red);font-size:12px;margin-top:8px}
+  .cv-item.cv-working .frame{outline:calc(3px / var(--zs,1)) solid var(--wc,#0f766e)!important;outline-offset:calc(2px / var(--zs,1))}
+  .cv-cardchip,.cv-steps,.cv-stepstag{position:absolute;z-index:999998;pointer-events:none}
+  .cv-cardchip{display:inline-flex;align-items:center;gap:calc(6px / var(--zs,1));white-space:nowrap;color:#fff;font-weight:600;font-size:calc(12px / var(--zs,1));border-radius:99px;padding:calc(2px / var(--zs,1)) calc(10px / var(--zs,1)) calc(2px / var(--zs,1)) calc(2px / var(--zs,1));transform:translateY(calc(-100% - 8px / var(--zs,1)))}
+  .cv-cardchip .hav{width:calc(20px / var(--zs,1));height:calc(20px / var(--zs,1));font-size:calc(10px / var(--zs,1));box-shadow:0 0 0 calc(2px / var(--zs,1)) rgba(255,255,255,.9)}
+  .cv-steps{width:calc(10px / var(--zs,1));border-radius:calc(5px / var(--zs,1));background:color-mix(in srgb,var(--wc,#0f766e) 14%,transparent);display:flex;flex-direction:column;justify-content:flex-start;gap:calc(5px / var(--zs,1));padding:calc(4px / var(--zs,1)) calc(2px / var(--zs,1));box-sizing:border-box;overflow:hidden}
+  .cv-steps i{display:block;height:calc(14px / var(--zs,1));border-radius:calc(3px / var(--zs,1));background:var(--wc,#0f766e);flex:none}
+  .cv-stepstag{pointer-events:auto;cursor:pointer;white-space:nowrap;font-size:calc(12px / var(--zs,1));color:var(--muted);background:var(--card);border:calc(1px / var(--zs,1)) solid var(--border);border-radius:calc(7px / var(--zs,1));padding:calc(3px / var(--zs,1)) calc(8px / var(--zs,1));font-family:var(--font)}
+  .cv-stepstag:hover{color:var(--ink)}
+  #cvStepsPanel{position:fixed;left:76px;top:64px;bottom:24px;width:min(300px,calc(100vw - 100px));z-index:2147483500;background:var(--card);color:var(--ink);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-lift);padding:14px 16px;overflow:auto;font-size:13px}
+  #cvStepsPanel[hidden]{display:none}
+  #cvStepsPanel .sph{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  #cvStepsPanel .sph b{font-size:15px}
+  #cvStepsPanel .sph button{background:none;border:0;color:var(--muted);font:inherit;cursor:pointer;padding:4px}
+  #cvStepsPanel .spsub{font-size:12px;color:var(--muted);margin:6px 0 10px}
+  #cvStepsPanel .spst{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);line-height:1.4;overflow-wrap:anywhere}
+  #cvStepsPanel .spst i{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:none;background:var(--wc,#0f766e)}
+  #cvStepsPanel .spst.now i{background:transparent;box-shadow:inset 0 0 0 2px var(--wc,#0f766e)}
+  @media (max-width:760px){#cvStepsPanel{left:12px;right:12px;width:auto;top:auto;max-height:60vh}}
+  /* a question from an agent, as a card next to its work: who asks, the question, the choices to tap */
+  .cv-note.cv-decide .frame{font-family:var(--font);background:var(--card)!important;border:calc(1px / var(--zs,1)) solid var(--border);border-left:.4em solid var(--dc,#0f766e);border-radius:.7em;box-shadow:0 .6em 1.6em rgba(16,20,28,.14);padding:1em 1.15em;color:var(--ink);white-space:normal;overflow:visible}
+  .cv-decide .dch{display:flex;gap:.6em;align-items:center;font-weight:600;font-size:.95em}
+  .cv-decide .dch .hav{width:1.7em;height:1.7em;font-size:.8em}
+  .cv-decide .dcq{font-size:1.1em;line-height:1.45;margin:.75em 0 .3em}
+  .cv-decide .dcc{display:block;width:100%;text-align:left;border:1px solid var(--border);border-radius:.6em;padding:.65em .8em;font:inherit;font-size:.95em;margin-top:.5em;background:var(--card);color:var(--ink);cursor:pointer}
+  .cv-decide .dcc:hover{border-color:var(--dc,#0f766e);box-shadow:0 0 0 1px var(--dc,#0f766e)}
+  .cv-decide form{display:flex;gap:.4em;margin-top:.5em}
+  .cv-decide form input{flex:1;min-width:0;border:1px solid var(--border);border-radius:.6em;padding:.6em .8em;font:inherit;font-size:.95em;background:var(--soft);color:var(--ink)}
+  .cv-decide form button{border:0;border-radius:.6em;padding:.6em .9em;font:inherit;font-size:.9em;font-weight:600;background:var(--primary);color:var(--on-primary);cursor:pointer}
+  .cv-decide .dcs{font-size:.78em;color:var(--muted);margin-top:.75em}
+  .cv-decide .dca{margin-top:.6em;font-size:.95em;color:var(--muted)}
+  .cv-decide .dca b{color:var(--ink)}
+  /* the board's "What's true" card: what jobs and you have settled, which every job reads first */
+  .cv-note.cv-truth .frame{font-family:var(--font);background:var(--card)!important;border:calc(1px / var(--zs,1)) solid var(--border);border-radius:.75em;box-shadow:0 .6em 1.6em rgba(16,20,28,.12);padding:1.25em 1.4em;color:var(--ink);white-space:normal}
+  .cv-truth .trh{display:flex;justify-content:space-between;align-items:center;gap:.5em}
+  .cv-truth .trh b{font-size:1.25em}
+  .cv-truth .trs{font-size:.75em;color:var(--muted);margin:.3em 0 .8em}
+  .cv-truth .trl{padding:.6em 0;border-top:1px solid var(--border)}
+  .cv-truth .trt{font-size:1em;line-height:1.4;outline:none;border-radius:.25em}
+  .cv-truth .trt[contenteditable="true"]{background:var(--soft);box-shadow:0 0 0 .15em var(--blue-bg)}
+  .cv-truth .trb{font-size:.75em;color:var(--muted)}
+  .cv-truth .tro{font-size:.8em;font-weight:700;color:var(--amber);padding-top:.7em;border-top:1px solid var(--border);margin-top:.1em;letter-spacing:.02em}
+  .cv-truth .trn{display:block;margin-top:.7em;font:inherit;font-size:.8em;color:var(--muted);background:none;border:0;padding:0;cursor:pointer}
+  .cv-truth .trn:hover{color:var(--ink)}
+  .cv-truth .tre{font-size:.9em;color:var(--muted);padding:.6em 0;border-top:1px solid var(--border)}
   .cv-note .askf input{flex:1;min-width:0;border:1px solid rgba(0,0,0,.18);border-radius:.4em;padding:.35em .5em;font:inherit;font-size:.9em;background:var(--card)}
   .cv-note .askf button{border:none;border-radius:.4em;background:#b45309;color:#fff;font:inherit;font-size:.9em;font-weight:600;padding:0 .7em}
   /* Tasks: a card on the right, over whichever view is underneath (like the ⋯ menu) */
@@ -1367,6 +1439,8 @@
   <div class="oe-foot"><span class="stg-msg" id="stgMsg"></span><button class="oe-cx" id="stgCancel">Close</button><button class="go" id="stgSave">Save</button></div>
 </div>
 <div class="menu" id="menu" hidden></div>
+<div id="cvHand" role="dialog" aria-label="Hand this card to a teammate" hidden></div>
+<div id="cvStepsPanel" hidden></div>
 <div class="pill cv-fmt" id="cvFmt" hidden><button type="button" data-k="b" title="Bold"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5h6a3.5 3.5 0 0 1 0 7H7z"/><path d="M7 12h7a3.5 3.5 0 0 1 0 7H7z"/></svg></button></div>   <!-- shared ⋯ menu: outside #home so it also opens on a board -->
 <div class="hb-bg" id="hb" hidden><nav class="hb" aria-label="Menu">
   <div class="hb-top"><span class="mark">C</span><b>Clewbert</b><button class="hb-x" id="hbClose" aria-label="Close the menu">×</button></div>
@@ -1967,7 +2041,7 @@ async function liveRefresh(force){
   if(cvBoardId!==id||!cvBoard||cvDirty.has(id)||(!force&&(nb.updated||0)<=(cvBoard.updated||0)))return;   // force: the server kept moves this page had not seen
   cvApplyRemote(nb);CV_CACHE.set(id,cvBoard);if(CV_HIST.board===id)CV_HIST.last=cvHistState();   // another device's change: a new starting point
 }
-function cvApplyRemote(nb){   // redraw only the items that changed: a full redraw makes every picture flash while it reloads
+function cvApplyRemote(nb){setTimeout(cardJobsPaint,0);   // (a card a teammate rewrote keeps its working look) redraw only the items that changed: a full redraw makes every picture flash while it reloads
   if(CV_CROP)cvCropEnd(false);   // another device changed the board: its pictures are new objects
   const w=$('#cvWorld'),old=new Map(cvBoard.items.map(i=>[i.id,i])),next=new Set((nb.items||[]).map(i=>i.id));
   w.querySelectorAll('.cv-item').forEach(el=>{if(!next.has(el.dataset.id))el.remove();});
@@ -2560,6 +2634,8 @@ function cvItemEl(it){
     const t=el.querySelector('.ftitle');
     t.addEventListener('dblclick',e=>{e.stopPropagation();cvEditFrameTitle(it,el);});
     t.addEventListener('pointerdown',e=>{if(t.isContentEditable)e.stopPropagation();},true);
+  }else if(it.type==='note'&&it.truth){truthEl(el,it);
+  }else if(it.type==='note'&&it.ask&&it.who){decideEl(el,it);
   }else{ // note
     el.innerHTML=`<div class="frame" spellcheck="false"></div>`;
     const f=el.querySelector('.frame');
@@ -2588,6 +2664,8 @@ function cvItemEl(it){
   }
   el.insertAdjacentHTML('beforeend',`<button class="cv-more" title="Crop, link, download, delete"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button><span class="rsz" data-c="br"></span><span class="rsz tl" data-c="tl"></span><span class="rsz bl" data-c="bl"></span>${it.type==='note'&&it.color!=='none'&&!it.grow?'<span class="rsz sr" data-c="r" title="Drag to make it wider or narrower"></span><span class="rsz sl" data-c="l" title="Drag to make it wider or narrower"></span><span class="rsz st" data-c="t" title="Drag to make it taller or shorter"></span><span class="rsz sb" data-c="b" title="Drag to make it taller or shorter"></span>':''}${it.grow?'<span class="rsz r" data-c="r" title="Drag to set the width (the text wraps)"></span>':''}${it.type==='area'||it.type==='web'?['n','s','e','w'].map(d=>`<span class="rsz m${d}" data-c="m${d}" title="Drag to make it ${'ns'.includes(d)?'taller or shorter':'wider or narrower'}"></span>`).join(''):''}`);
   if(cvOpenTarget(it))el.addEventListener('dblclick',e=>{e.stopPropagation();cvOpenTarget(it)();});   // a click selects (Miro); a double-click opens
+  if(cvHandable(it)){el.insertAdjacentHTML('beforeend',`<button class="cv-hand" title="Hand this card to a teammate">${HAND_ICO}</button>`);
+    const hb=el.querySelector('.cv-hand');hb.addEventListener('pointerdown',e=>e.stopPropagation());hb.onclick=e=>{e.stopPropagation();handOpen(it,hb);};}
   const mb=el.querySelector('.cv-more');
   mb.addEventListener('pointerdown',e=>e.stopPropagation());
   mb.onclick=e=>{e.stopPropagation();cvItemMenu(it,el,mb);};
@@ -4854,8 +4932,11 @@ function agPaint(){
     let m=w.querySelector(`.cv-agentmark[data-run="${r.id}"]`);
     if(!m){m=document.createElement('div');m.className='cv-agentmark';m.dataset.run=r.id;
       const c=escapeAttr((r.member&&r.member.color)||'#1d4ed8');m.innerHTML=`${AG_BOT.replace('<svg','<svg style="color:'+c+'"')}<b style="background:${c}">${escapeHtml(r.member?r.member.name:'Agent')}</b>`;w.appendChild(m);}
+    if(r.card){const b=m.querySelector('b'),t=(r.member?r.member.name:'Agent')+(r.step?' · '+cardStepShort(r.step):'');if(b.textContent!==t)b.textContent=t;
+      m.classList.add('oncard');m.style.left=(at.x+at.w)+'px';m.style.top=(at.y+at.h)+'px';return;}
     const inFrame=at.id===r.frame,k=14/cvView.s;   // on the frame itself (searching the web): just inside its corner, clear of the title
     m.classList.toggle('inframe',inFrame);m.style.left=(inFrame?at.x+k:at.x)+'px';m.style.top=(inFrame?at.y+k:at.y)+'px';});
+  cardJobsPaint();
   if(!$('#tkp').hidden)tkpPaint();
   if(!$('#org').hidden)orgPaint();
   cvArrowsFollow();   // hand-off lines: dashes move while that teammate works
@@ -4940,6 +5021,152 @@ function agAskForm(el,it){
       it.text=(it.text||'')+'\n\nYour answer: '+text;el.querySelector('.frame').textContent=it.text;el.classList.remove('asking');cvSave();}
     catch(err){inp.disabled=false;return;}
     agPoll();};
+}
+// ---------- a card handed to a teammate (2026-12-18, an idea from LambdaLabsHQ/xmatrix: agents edit the document in place) ----------
+// Select a card, press the people button, pick a teammate, say what should be true on the card: the teammate rewrites that card.
+const HAND_ICO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14c2.4.1 4 1.6 4.5 4"/></svg>';
+const HAND={it:null,team:null,teamsOn:false,pick:null,btn:null};
+function cvHandable(it){return it.type==='note'&&!it.truth&&!it.ask&&!it.org&&!it.chart&&!document.documentElement.classList.contains('guest');}
+function handAv(m,size){const c=escapeAttr(m.color||'#475569');return `<span class="hav" style="background:${c}${size?`;width:${size}px;height:${size}px`:''}">${escapeHtml((m.name||'?')[0])}</span>`;}
+async function handOpen(it,btn){
+  const box=$('#cvHand');if(!box.hidden&&HAND.it===it){handClose();return;}
+  HAND.it=it;HAND.btn=btn;HAND.pick=null;btn.classList.add('on');
+  try{const j=await api('teams/'+cvBoardId);HAND.team=j.members||[];HAND.teamsOn=!!j.teams_on;}catch(e){HAND.team=HAND.team||[];}
+  handPaint();
+}
+function handClose(){const box=$('#cvHand');box.hidden=true;if(HAND.btn)HAND.btn.classList.remove('on');HAND.it=null;HAND.btn=null;HAND.pick=null;}
+function handPlace(){const box=$('#cvHand'),b=HAND.btn;if(!b||!b.isConnected)return;const r=b.getBoundingClientRect(),bw=box.offsetWidth,bh=box.offsetHeight;
+  let x=r.left,y=r.bottom+8;if(x+bw>innerWidth-12)x=innerWidth-12-bw;if(y+bh>innerHeight-12)y=Math.max(12,r.top-8-bh);
+  box.style.left=Math.max(12,x)+'px';box.style.top=Math.max(12,y)+'px';}
+function handPaint(){
+  const box=$('#cvHand'),it=HAND.it;if(!it)return;
+  if(!HAND.pick){
+    const team=HAND.team||[];
+    box.innerHTML=`<h4>HAND THIS CARD TO</h4>${HAND.teamsOn&&team.length>1?`<button class="hrow" data-m="*"><span class="hav" style="background:var(--ink)">${HAND_ICO}</span><span class="ht"><b>Whole team</b><span>The Lead splits the work and hands out the parts. The team works in its own frame beside this card.</span></span></button><div class="sep"></div>`:''}
+      ${team.map(m=>`<button class="hrow" data-m="${escapeAttr(m.id)}">${handAv(m)}<span class="ht"><b>${escapeHtml(m.name)}</b><span>${escapeHtml(m.why||m.role||'')}</span></span></button>`).join('')||'<div class="hnote">This board has no team yet.</div>'}`;
+    box.querySelectorAll('.hrow').forEach(b=>b.onclick=()=>{HAND.pick=b.dataset.m==='*'?{id:'*',name:'Whole team',color:'#1f2430'}:team.find(m=>m.id===b.dataset.m);handPaint();});
+  }else{
+    const m=HAND.pick,whole=m.id==='*';
+    box.innerHTML=`<span class="hchip" style="background:${escapeAttr(whole?'#1f2430':m.color||'#475569')}">${whole?`<span class="hav" style="background:#1f2430">${HAND_ICO}</span>`:handAv(m)}${escapeHtml(m.name)}</span>
+      <label for="handTask">What should be true on this card when it is done?</label>
+      <textarea id="handTask" placeholder="For example: three caterers within 20 minutes of the shop, each with a price for 80 people and a phone number."></textarea>
+      <div class="hnote">${whole?'The team works in its own frame beside this card, as a team job always does.':`The ${escapeHtml(m.name)} rewrites this card. Nothing new is added to the board.`}</div>
+      <button class="hgo">Start</button> <button class="hno">Cancel</button><div class="herr" hidden></div>`;
+    const ta=box.querySelector('textarea'),go=box.querySelector('.hgo');
+    ta.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();go.click();}if(e.key==='Escape')handClose();});
+    box.querySelector('.hno').onclick=handClose;
+    go.onclick=()=>handStart(ta.value.trim(),go);
+    setTimeout(()=>ta.focus(),0);
+  }
+  box.hidden=false;handPlace();
+}
+async function handStart(task,go){
+  const box=$('#cvHand'),err=box.querySelector('.herr'),it=HAND.it,m=HAND.pick,bid=cvBoardId;
+  if(!task){err.hidden=false;err.textContent='Say what should be true on the card first.';return;}
+  go.disabled=true;const ta=box.querySelector('textarea');if(ta)ta.blur();   // the keyboard goes away when it starts
+  try{
+    if(m.id==='*')await api('agents/'+bid,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task,selected:[it.id],mode:'team'})});
+    else await api('agents/'+bid+'/card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card:it.id,member:m.id,task})});
+  }catch(e){go.disabled=false;err.hidden=false;err.textContent=e.status===404?'That card is not on the board any more.':'It did not start. Try again in a moment.';return;}
+  handClose();agPoll();
+}
+document.addEventListener('pointerdown',e=>{const box=$('#cvHand');if(box&&!box.hidden&&!e.target.closest('#cvHand,.cv-hand'))handClose();},true);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#cvHand').hidden)handClose();});
+addEventListener('resize',()=>{if(!$('#cvHand').hidden)handPlace();});
+function cardStepShort(t){t=String(t||'').replace(/^Read (the page |a page )?/,'reading ').replace(/^Searched the web for /,'searching ').replace(/https?:\/\/(www\.)?/g,'').replace(/[\/?#].*$/,'');return t.length>48?t.slice(0,47)+'…':t;}
+// the cards teammates work on: a ring and a chip in the teammate's colour, and its steps in a thin strip at the frame's edge
+function cardJobsPaint(){
+  if(!cvBoard)return;const w=$('#cvWorld');if(!w)return;
+  const last=new Map();for(const r of AG.runs)if(r.card&&!r.parent)last.set(r.card,r);   // the newest job on each card
+  const live=r=>['queued','working','waiting'].includes(r.status),week=Date.now()-7*864e5;
+  w.querySelectorAll('.cv-item.cv-working').forEach(el=>{const r=last.get(el.dataset.id);if(!r||!live(r))el.classList.remove('cv-working');});
+  w.querySelectorAll('.cv-cardchip,.cv-steps,.cv-stepstag').forEach(x=>{const r=AG.runs.find(q=>q.id===x.dataset.run);if(!r||last.get(r.card)!==r||(!live(r)&&(r.ended||r.created)<week)||!cvBoard.items.some(i=>i.id===r.card))x.remove();});
+  for(const [cid,r] of last){
+    const c=cvBoard.items.find(i=>i.id===cid),el=w.querySelector(`.cv-item[data-id="${cid}"]`);if(!c||!el)continue;
+    if(!live(r)&&(r.ended||r.created)<week)continue;
+    const col=(r.member&&r.member.color)||'#0f766e';
+    el.classList.toggle('cv-working',live(r));el.style.setProperty('--wc',col);
+    let chip=w.querySelector(`.cv-cardchip[data-run="${r.id}"]`);
+    if(live(r)){if(!chip){chip=document.createElement('div');chip.className='cv-cardchip';chip.dataset.run=r.id;w.appendChild(chip);}
+      const t=r.status==='waiting'?'Needs your call':'Working on this card';
+      chip.style.background=col;chip.innerHTML=`${handAv(r.member||{name:'Agent',color:col})}${t}`;chip.style.left=c.x+'px';chip.style.top=c.y+'px';}
+    else if(chip)chip.remove();
+    // the steps: in a thin strip at the left edge of the frame the card sits in, else just left of the card
+    const fr=cvBoard.items.filter(f=>f.type==='area'&&f.x<=c.x&&f.y<=c.y&&f.x+f.w>=c.x+c.w&&f.y+f.h>=c.y+c.h).sort((a,b)=>a.w*a.h-b.w*b.h)[0];
+    const k=1/cvView.s,between=fr&&cvBoard.items.some(i=>i!==c&&i!==fr&&i.type!=='arrow'&&i.type!=='area'&&i.x>=fr.x&&i.x+i.w<=c.x&&i.y<c.y+c.h&&i.y+i.h>c.y);
+    const x=fr&&!between&&c.x-fr.x>30*k?fr.x+8*k:c.x-22*k;   // at the frame's edge when nothing is between; else right beside the card (two strips met at the edge)
+    let st=w.querySelector(`.cv-steps[data-run="${r.id}"]`);if(!st){st=document.createElement('div');st.className='cv-steps';st.dataset.run=r.id;w.appendChild(st);}
+    const ch=el.offsetHeight||c.h;   // the card as drawn now: a rewrite makes it longer before the stored size catches up
+    st.style.setProperty('--wc',col);st.style.opacity=live(r)?1:.55;st.style.left=x+'px';st.style.top=c.y+'px';st.style.height=ch+'px';
+    const n=Math.min(r.steps||0,12);if(st.childElementCount!==n)st.innerHTML='<i></i>'.repeat(n);
+    st.querySelectorAll('i').forEach((t,j)=>t.style.opacity=.35+.65*(j+1)/Math.max(n,1));
+    let tag=w.querySelector(`.cv-stepstag[data-run="${r.id}"]`);
+    if(!tag){tag=document.createElement('button');tag.className='cv-stepstag';tag.dataset.run=r.id;w.appendChild(tag);
+      tag.addEventListener('pointerdown',e=>e.stopPropagation());tag.onclick=e=>{e.stopPropagation();stepsOpen(r.id);};}
+    const lab=`Steps · ${r.steps||0} ▸`;if(tag.textContent!==lab)tag.textContent=lab;
+    tag.style.left=x+'px';tag.style.top=(c.y+ch+8*k)+'px';
+  }
+  if(!$('#cvStepsPanel').hidden)stepsPaint();
+}
+const STEPS={run:null,v:''};
+function stepsOpen(rid){STEPS.run=rid;STEPS.v='';$('#cvStepsPanel').hidden=false;stepsPaint();}
+async function stepsPaint(){
+  const p=$('#cvStepsPanel'),r=agRun(STEPS.run);if(!r){p.hidden=true;return;}
+  const v=r.status+r.steps;if(STEPS.v===v)return;STEPS.v=v;
+  let j=null;try{j=await api('runs/'+r.id);}catch(e){}
+  if(!j||STEPS.run!==r.id)return;
+  const live=['queued','working','waiting'].includes(r.status),st=j.steps||[];
+  p.style.setProperty('--wc',(r.member&&r.member.color)||'#0f766e');
+  p.innerHTML=`<div class="sph"><b>${escapeHtml(r.member?r.member.name:'Agent')} on this card</b><button title="Close">◂ Close</button></div>
+    <div class="spsub">The card shows the result. How it got there stays here.</div>
+    ${st.map((s,i)=>`<div class="spst${live&&i===st.length-1?' now':''}"><i></i><span>${escapeHtml(s.text)}</span></div>`).join('')||'<div class="spsub">No steps yet.</div>'}`;
+  p.querySelector('.sph button').onclick=()=>{p.hidden=true;STEPS.run=null;};
+}
+// an agent's question as a card: who asks, the question, the choices to tap, or your own answer
+function decideEl(el,it){
+  const who=it.who||{name:'Agent',color:'#0f766e'},r=agRun(it.ask);
+  el.classList.add('cv-decide','plain');el.dataset.ask=it.ask;el.style.setProperty('--dc',who.color||'#0f766e');
+  if(it.grow){el.classList.add('grow','grow-'+it.grow);el.style.height='auto';}
+  const name=who.name==='Lead'?'The team':who.name==='Agent'?'The agent':'The '+who.name;
+  const done=it.answered;
+  el.innerHTML=`<div class="frame" style="font-size:${it.fs||14}px"><div class="dch">${handAv(who)}<span>${escapeHtml(name)} needs your call</span></div>
+    <div class="dcq">${escapeHtml(it.text||'')}</div>
+    ${done?`<div class="dca">You answered: <b>${escapeHtml(done)}</b></div>`:`${(it.choices||[]).map((c,i)=>`<button class="dcc" data-i="${i}">${escapeHtml(c)}</button>`).join('')}
+    <form><input placeholder="${it.choices&&it.choices.length?'Something else (type or say it)':'Your answer'}" autocomplete="off"><button>Send</button></form>
+    <div class="dcs">${r&&r.card?'The card waits here until you choose.':'The job waits here until you choose.'} Your phone gets the same question.</div>`}</div>`;
+  const send=async(text,btn)=>{if(!text)return;if(btn)btn.disabled=true;
+    try{await api('runs/'+it.ask+'/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});}
+    catch(e){if(btn)btn.disabled=false;return;}
+    it.answered=text;const ae=document.activeElement;if(ae&&el.contains(ae))ae.blur();el.replaceWith(cvItemEl(it));cvSave();agPoll();};
+  el.querySelectorAll('.dcc,form,input').forEach(x=>x.addEventListener('pointerdown',e=>e.stopPropagation()));
+  el.querySelectorAll('.dcc').forEach(b=>b.onclick=e=>{e.stopPropagation();send(it.choices[+b.dataset.i],b);});
+  const form=el.querySelector('form');if(form){const inp=form.querySelector('input');inp.addEventListener('keydown',e=>e.stopPropagation());
+    form.onsubmit=e=>{e.preventDefault();send(inp.value.trim(),form.querySelector('button'));};}
+}
+// the board's "What's true" card: each line with who settled it and when; double-click a line to change it, empty it to remove it
+function truthWords(facts){const d=facts.filter(f=>!f.open).map(f=>'- '+f.text),o=facts.filter(f=>f.open).map(f=>'- '+f.text);
+  return "What's true on this board\n"+d.join('\n')+(o.length?'\nNot decided yet\n'+o.join('\n'):'');}
+function truthEl(el,it){
+  el.classList.add('cv-truth','plain','grow','grow-h');el.style.height='auto';
+  const facts=it.facts||[],day=t=>t?new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
+  const line=(f,i)=>`<div class="trl"><div class="trt" data-i="${i}">${escapeHtml(f.text)}</div>${f.open?'':`<div class="trb">${escapeHtml([f.by,day(f.when)].filter(Boolean).join(', '))}</div>`}</div>`;
+  const done=facts.map((f,i)=>[f,i]).filter(([f])=>!f.open),open=facts.map((f,i)=>[f,i]).filter(([f])=>f.open);
+  el.innerHTML=`<div class="frame" style="font-size:${it.fs||16}px"><div class="trh"><b>What's true on this board</b><span>📌</span></div>
+    <div class="trs">Every job reads this first. Finished jobs add to it; double-click any line to change it.</div>
+    ${done.map(([f,i])=>line(f,i)).join('')||'<div class="tre">Nothing settled yet.</div>'}
+    ${open.length?`<div class="tro">NOT DECIDED YET</div>${open.map(([f,i])=>line(f,i)).join('')}`:''}
+    <button class="trn">+ Add a line</button></div>`;
+  const edit=t=>{t.contentEditable='true';t.focus();const s=getSelection();s.selectAllChildren(t);s.collapseToEnd();};
+  el.querySelectorAll('.trt').forEach(t=>{
+    t.addEventListener('dblclick',e=>{e.stopPropagation();edit(t);});
+    t.addEventListener('pointerdown',e=>{if(t.isContentEditable)e.stopPropagation();});
+    t.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();t.blur();}});
+    t.addEventListener('blur',()=>{if(t.contentEditable!=='true')return;t.contentEditable='false';const i=+t.dataset.i,f=it.facts[i],v=t.textContent.replace(/\s+/g,' ').trim();
+      if(!f)return;if(!v)it.facts.splice(i,1);else if(v!==f.text)Object.assign(f,{text:v,by:'You',when:Date.now()});else return;
+      it.text=truthWords(it.facts);const ne=cvItemEl(it);el.replaceWith(ne);cvFitText(it,ne);cvSave();});});
+  const add=el.querySelector('.trn');add.addEventListener('pointerdown',e=>e.stopPropagation());
+  add.onclick=e=>{e.stopPropagation();it.facts=(it.facts||[]).concat([{text:'',by:'You',when:Date.now()}]);const n=it.facts.length-1;
+    const ne=cvItemEl(it);el.replaceWith(ne);const t=ne.querySelector(`.trt[data-i="${n}"]`);if(t)edit(t);};
 }
 // starting a task: the agent works from what is selected, and its frame goes right of the selection (or mid-view)
 function agCtx(){if(!AG.follow)return;if(AG.follow.steer){$('#agCtx').textContent='The Lead re-plans with this. Parts stuck waiting are stopped; what they found so far is kept.';return;}
@@ -5108,7 +5335,7 @@ function tkRow(r,depth,nParts,partsOpen){
       ${r.error?`<div class="tk-sec"><label>Stopped by an error</label><p>${escapeHtml(r.error)}</p></div>`:''}
       ${r.parent?'':tkRepeat(r)}
       <div class="tk-sec"><label>Steps${st?' ('+st.length+')':''}</label>${shown?`<ol>${shown.map(x=>`<li><time>${escapeHtml(vcAgo(x.t))}</time>${escapeHtml(x.text)}</li>`).join('')}</ol>${steps.length>5?`<button class="tk-link" data-all="${escapeAttr(r.id)}">${all?'Show the latest 5':'Show all '+steps.length}</button>`:''}`:'<p class="muted">Loading…</p>'}</div>
-      <div class="tk-acts">${cvBoard&&cvBoard.items.some(i=>i.id===r.frame)?`<button data-go="${escapeAttr(r.frame)}" title="Show this task's frame on the board">Go to frame</button>`:'<span class="tk-gone">Its frame was deleted from the board</span>'}${!active&&!r.parent?`<button data-follow="${escapeAttr(r.id)}">Follow up</button>`:''}${active&&!r.parent?`<button data-steer="${escapeAttr(r.id)}">Redirect</button>`:''}${active?`<button class="stop" data-stop="${escapeAttr(r.id)}">Stop</button>`:''}</div>
+      <div class="tk-acts">${cvBoard&&cvBoard.items.some(i=>i.id===r.frame)?`<button data-go="${escapeAttr(r.frame)}" title="${r.card?'Show the card this teammate works on':"Show this task's frame on the board"}">${r.card?'Go to card':'Go to frame'}</button>`:`<span class="tk-gone">${r.card?'Its card was deleted from the board':'Its frame was deleted from the board'}</span>`}${!active&&!r.parent?`<button data-follow="${escapeAttr(r.id)}">Follow up</button>`:''}${active&&!r.parent?`<button data-steer="${escapeAttr(r.id)}">Redirect</button>`:''}${active?`<button class="stop" data-stop="${escapeAttr(r.id)}">Stop</button>`:''}</div>
     </div>`;}
   return `<div class="tk-row${open?' open':''}" style="margin-left:${depth*14}px"><div class="tk-top" data-row="${escapeAttr(r.id)}"><span class="who"><i style="background:${c}"></i>${escapeHtml(r.member?r.member.name:'Agent')} · ${escapeHtml(AG_LABEL[r.status]||r.status)}</span><span class="${r.status==='waiting'?'q':'sub'}">${escapeHtml(line)}</span>
     ${nParts?`<button class="tk-parts" data-parts="${escapeAttr(r.id)}">${nParts} part${nParts===1?'':'s'} ${partsOpen?'▾':'▸'}</button>`:''}</div>${body}</div>`;

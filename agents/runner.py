@@ -81,7 +81,7 @@ def card_text(text):
 ON_THE_BOARD = re.compile(r'\b(paste|the (full|whole|complete|entire|rest of the|end of the|final|last|middle)[^?]{0,40}'
                           r'(text|words|content|quote|sentence|reason|note|file|transcript)|unverified|cut off|truncat|preview|'
                           r'send me|share the|provide the|give me the|confirm (the|that|what)|the exact (text|wording))\b', re.I)
-WRITES = ('add_note', 'add_card', 'add_text', 'add_link', 'add_file', 'transcribe', 'make_picture', 'finish', 'ask_user', 'assign', 'make_demo', 'group_items', 'put_together')
+WRITES = ('rewrite_card', 'add_note', 'add_card', 'add_text', 'add_link', 'add_file', 'transcribe', 'make_picture', 'finish', 'ask_user', 'assign', 'make_demo', 'group_items', 'put_together')
 # a task that asks to rearrange what is on the board (it once ended "Done, restructured" with nothing moved)
 REARRANGE = re.compile(r"\b(re-?arrang\w*|restructur\w*|re-?organi[sz]\w*|regroup\w*|cluster\w*|"
                        r"(?:group|sort|move|organi[sz]e)\w* (?:the |these |those |all |every )?(?:items|notes|stickies|cards|links|content|frame|board|them|it)\b|"
@@ -496,7 +496,9 @@ TOOLS = [
          'sit in a tidy grid where the items were. Use it when the person asks to put things together, keep content with its '
          'picture, or organise what is on the board. Call it once per item; files already stacked over the item join it.',
          {'item_id': S, 'with_ids': {'type': 'array', 'items': S}, 'title': S}, ['item_id']),
-    tool('ask_user', 'Ask the person one short question and wait for the answer. It shows as a note in your frame.', {'question': S}),
+    tool('ask_user', 'Ask the person one short question and wait for the answer. It shows as a card on the board, next to your '
+         'work. choices = 2 or 3 short answers the person can tap (leave it out for an open question); they can always '
+         'type or say something else.', {'question': S, 'choices': {'type': 'array', 'items': S}}, ['question']),
     tool('finish', 'End the task with a short summary of what you found and what is still open.', {'summary': S}),
 ]
 # an engineer's finish: the change is proven by a command the server runs itself, not by the engineer's word for it
@@ -599,6 +601,25 @@ ASSIGN = tool('assign', 'Hand parts of the task to teammates. Each part becomes 
                                                           'required': ['teammate', 'task', 'done_when']}}})
 # the Lead plans, hands out and puts the answer together; it has no web tools, so it cannot do the parts itself
 LEAD_TOOLS = [t for t in TOOLS if t['function']['name'] in ('search_board', 'read_item', 'read_frame', 'add_text', 'add_file', 'transcribe', 'make_picture', 'ask_user', 'finish')] + [ASSIGN]
+# A card handed to one teammate (2026-12-18, an idea from LambdaLabsHQ/xmatrix: agents edit the document in place). The person
+# selects a card, picks a teammate and says what should be true on it; the teammate's work is that card's text, and nothing
+# else lands on the board: no task frame, no notes, no files.
+CARD_TOOLS = [t for t in TOOLS if t['function']['name'] in ('search_board', 'read_item', 'read_frame', 'web_search', 'read_web_page',
+                                                            'read_page_source', 'ask_user', 'finish')] + [
+    tool('rewrite_card', 'Replace the whole text of the card you were handed with new text. This is how your work lands: the card '
+         'itself changes, nothing else goes on the board. Keep the card\'s first line (its title) unless you were asked to change '
+         'it. Short lines, one fact a line, with where each fact came from when it is from the web. Call it as soon as you have '
+         'part of the answer, and again as you learn more: every call replaces the whole text.', {'text': S})]
+CARD_RULES = """
+
+YOU WORK ON ONE CARD. The person handed you one card on the board and said what should be true on it when you are done.
+Your work lands IN that card: rewrite_card replaces its text. That card is the one item you may change. Nothing else goes
+on the board: no notes, no files, no frames. Read the card first, and the cards around it when they matter, then find what
+is needed. Rewrite the card as soon as you have part of the answer, and again as you learn more. Keep what was on the card
+that is still true. When the card says what it should, finish with one or two sentences on what you changed and what is
+still open. If you need a choice only the person can make, ask_user with 2 or 3 short choices: it shows as a card next to
+this one."""
+TRUTH_LIMIT = 40   # lines the "What's true on this board" card keeps; the oldest go first
 
 
 def board_unit(board):
@@ -902,7 +923,7 @@ class Runner:
         """The tasks on one board, or on every board (bid None: the phone app's Agents screen)."""
         with self.lock:
             runs = [r for r in self.runs.values() if bid is None or r['board'] == bid]
-        return [{'id': r['id'], 'board': r['board'], 'task': r['task'], 'status': r['status'], 'frame': r['frame'], 'focus': r.get('focus'), 'selected': r.get('selected') or [],
+        return [{'id': r['id'], 'board': r['board'], 'task': r['task'], 'status': r['status'], 'frame': r['frame'], 'focus': r.get('focus'), 'selected': r.get('selected') or [], 'card': r.get('card'),
                  'member': {k: (r.get('member') or {}).get(k) for k in ('id', 'name', 'color')} if r.get('member') else None,
                  'parent': r.get('parent'), 'created': r['created'], 'ended': r.get('ended'), 'summary': r.get('summary'),
                  'step': r['steps'][-1]['text'] if r['steps'] else '', 'steps': len(r['steps']),
@@ -964,7 +985,7 @@ class Runner:
         return r and {'id': rid, 'task': r['task'], 'status': r['status'], 'steps': r['steps']}
 
     # ---------- starting, answering, stopping ----------
-    def start(self, bid, task, selected=(), anchor=None, mode='team', member=None, parent=None, intent=None, done_when=None, ask=None, note=None):
+    def start(self, bid, task, selected=(), anchor=None, mode='team', member=None, parent=None, intent=None, done_when=None, ask=None, note=None, card=None):
         """A new task. Its frame goes next to the selected items (anchor {x, y, unit} from the page), next to the Lead's
         frame for a teammate's part, or right of the board. mode 'team' gives it to the board's Lead when the team has
         teammates; 'one' is a single agent. member/parent: a teammate's part handed out by a Lead run. ask: the person's
@@ -978,6 +999,8 @@ class Runner:
                 member = dict(STARTERS['engineer'], id='engineer')   # only an engineer has the code tools and the proof step
         if member is None and mode == 'team' and len(team) > 1:
             member = team[0]   # the Lead
+        if card:
+            return self.start_card(bid, task, card, member, team)
         title = ('%s: %s' % (member['name'], task) if parent else task)[:90]
 
         def make_frame(board):
@@ -1064,6 +1087,7 @@ class Runner:
         rules = self.rules()
         if rules:   # the user's standing rules, for every team and every part
             prompt += '\n\nTHE USER\'S STANDING RULES FOR EVERY TEAM (follow them over anything else here):\n' + rules
+        prompt += self.truth_text(bid)   # what the board has settled: every job reads it first
         top = self.root(self.runs[parent]) if parent else {}
         about = [] if is_lead else code.named_in(os.path.dirname(self.dir), ' '.join(
             str(x or '') for x in (task, ask, top.get('task'), top.get('ask'))))
@@ -1242,6 +1266,11 @@ class Runner:
         if not r or r['status'] != 'waiting' or not r.get('question'):
             return False
         q = r.pop('question')
+        if q.get('note'):
+            try:
+                self.store.edit_item(r['board'], q['note'], {'answered': ' '.join(str(text).split())[:300]})
+            except (OSError, ValueError, KeyError, AttributeError):
+                pass
         r['approved'] = bool(YES.search(str(text)))   # a yes lets one waiting browser action through
         r['messages'].append({'role': 'tool', 'tool_call_id': q['call'], 'content': 'The person answered: ' + str(text)[:2000]})
         self.step(r, 'You answered: ' + str(text)[:200])
@@ -1282,9 +1311,22 @@ class Runner:
         if not r.get('parent') and r['status'] in ENDED:
             self.score(r)
             try:
-                self.spread(r)   # the last frame may have grown into another after the last card went in
+                if not r.get('card'):
+                    self.spread(r)   # the last frame may have grown into another after the last card went in
             except Exception as e:
                 print('spread %s: %s' % (r['id'], e), flush=True)
+            if r.get('card'):   # nothing new stays on the board: its questions, answered, go
+                try:
+                    self.store.remove_items(r['board'], [i['id'] for i in self.board_items(r['board']) if i.get('ask') == r['id']])
+                except (OSError, ValueError, KeyError, AttributeError) as e:
+                    print('card tidy %s: %s' % (r['id'], e), flush=True)
+            if r['status'] in ('done', 'partial') and not r.get('truth_done'):
+                r['truth_done'] = True
+                try:
+                    self.truth_add(r)
+                except Exception as e:   # the board's card is a help, never a reason for a job to fail
+                    print('truth %s: %s' % (r['id'], e), flush=True)
+                self.save(r)
         if r.get('chart'):
             self.crew_paint(r)
         p = self.runs.get(r.get('parent'))
@@ -1559,7 +1601,7 @@ class Runner:
 
     def run(self, r):
         r['status'] = 'working'
-        if not r.get('parent') and not r.get('intent_card'):
+        if not r.get('parent') and not r.get('intent_card') and not r.get('card'):
             self.intent_card(r)
         if r.get('lead') and not r.get('parent') and not r.get('crew_done'):
             self.design_crew(r)
@@ -1584,7 +1626,9 @@ class Runner:
                 offered = [ENG_FINISH if t['function']['name'] == 'finish' else t for t in offered] + CODE_TOOLS + (BOX_TOOLS if BOX_URL else [])   # the team's branch of a code base: read, edit, check, commit, a shut-in terminal; and a computer of its own
             elif not r.get('lead') and code.repos(os.path.dirname(self.dir)):
                 offered = offered + CODE_READ   # a researcher or checker reads the code (and the engineer's changes) itself
-            apps = [] if r.get('lead') else integrations.tools(r['board'])   # connected apps (Settings), unless off on this board
+            if r.get('card'):
+                offered = CARD_TOOLS
+            apps = [] if r.get('lead') or r.get('card') else integrations.tools(r['board'])   # connected apps (Settings), unless off on this board
             self.apps[r['id']] = {x[1]: x for x in apps}   # (functions: kept beside the run, not in its saved file)
             if apps and r.get('apps_told') != sorted(self.apps[r['id']]):   # tell it once, and again when the apps change
                 r['apps_told'] = sorted(self.apps[r['id']])
@@ -1618,6 +1662,11 @@ class Runner:
             if not calls and r.get('team_call'):   # words while its parts are still out: wait for them (a Lead was marked done mid-job and the voice said so, 2026-11-05)
                 r['status'] = 'team'
                 break
+            if not calls and r.get('card') and r.get('card_nudged', 0) < 2:   # a card job's work goes into the card, not into words
+                r['card_nudged'] = r.get('card_nudged', 0) + 1
+                r['messages'].append({'role': 'user', 'content': 'Your work goes into the card: call rewrite_card with its whole new '
+                                      'text, then finish.'})
+                continue
             if not calls:   # plain words instead of a tool: they are the result
                 if content:
                     self.place_text(r, content, 'body')
@@ -1835,6 +1884,8 @@ class Runner:
         return text
 
     def wrap_up(self, r):
+        if r.get('card'):
+            return self.card_wrap_up(r)
         r['messages'].append({'role': 'user', 'content': 'You are out of steps. Write down what you found now, plainly and '
                               'with the exact code or sources you saw: add_text, then finish.'})
         try:
@@ -1912,6 +1963,8 @@ class Runner:
 
     def use(self, r, name, a, call_id):
         """Run one tool; returns what the model reads back (None = answered later, by the person)."""
+        if r.get('card') and name in ('rewrite_card', 'ask_user', 'finish'):
+            return self.use_card(r, name, a, call_id)
         if name in WRITES and CUT_PASTED.search(json.dumps(a)):   # the words came from a cut result, not from the item
             return ('Not added: that text comes from a result that was cut short. Read the item or page again (read_item, '
                     'the part named; read_web_page) and quote from the fresh text.')
@@ -2239,8 +2292,10 @@ class Runner:
             if r.get('question'):
                 return 'You already asked a question; wait for that answer first.'
             u = r['lay']['u']
-            note = self.place(r, {'type': 'note', 'text': str(a.get('question', ''))[:600], 'color': '#ffc9de', 'ask': r['id'],
-                                  'fs': 14 * u}, 220 * u, 190 * u)
+            choices = ask_choices(a)
+            note = self.place(r, {'type': 'note', 'text': str(a.get('question', ''))[:600], 'color': 'none', 'fill': '#ffffff', 'grow': 'h',
+                                  'ask': r['id'], 'fs': 14 * u, 'who': self.who(r), **({'choices': choices} if choices else {})},
+                              300 * u, (190 + 46 * len(choices)) * u)
             r['question'] = {'call': call_id, 'text': str(a.get('question', ''))[:600], 'note': note and note['id']}
             self.step(r, 'Asked you: ' + r['question']['text'][:160])
             return None
@@ -3006,6 +3061,8 @@ class Runner:
     def place(self, r, item, w, h, wide=False):
         """Put a new item (size in board units) in the run's frame: cards fill rows, wide items take a row of their
         own, and the frame grows to hold them. Returns the item, or None when the frame was deleted."""
+        if r.get('card'):   # a card job's work is the card itself
+            return None
         L = r['lay']
 
         def put(board):
@@ -3122,7 +3179,10 @@ class Runner:
            whole box, the whole job (row, chart, cards) moves the shorter way, right or down, until it is clear (jobs
            stacked one under another stay a stack). What was added after the job (the user's notes on its work) and their own
            frames (a team may sit inside one) never move it.
-        The board is read first and written only when something moves. True when it moved."""
+        The board is read first and written only when something moves. True when it moved.
+        A card job has no frame: its "frame" is the person's own card, which nothing here may ever move."""
+        if root.get('card'):
+            return False
         jr = self.job_runs(root)
         if not any(x.get('frame') for x in jr):
             return False
@@ -3241,7 +3301,7 @@ class Runner:
     def wrap_board(self, bid):
         """Every job on a board in its own frame, oldest first, each clear of the ones before it. The number wrapped."""
         n = 0
-        for r in sorted([x for x in list(self.runs.values()) if not x.get('parent') and x['board'] == bid and x.get('frame')],
+        for r in sorted([x for x in list(self.runs.values()) if not x.get('parent') and x['board'] == bid and x.get('frame') and not x.get('card')],
                         key=lambda x: x['created']):
             if not r.get('wrap'):
                 r['wrap'] = True
@@ -4311,6 +4371,179 @@ class Runner:
         item = {'type': 'note', 'text': text, 'color': 'none', 'grow': 'h', 'fs': fs, **({'fw': 700} if style == 'heading' else {})}
         self.place(r, item, width, lines * fs * 1.35 + fs * 0.4, wide=True)
 
+    # ---------- a card handed to one teammate ----------
+    def start_card(self, bid, task, card, member, team):
+        """The person handed one card to one teammate: what should be true on it is the task, the card is where the work
+        lands (rewrite_card), and nothing else goes on the board. Its question, if it has one, is a card next to it."""
+        board = self.store.read_board(bid)
+        it = next((i for i in board.get('items') or [] if i.get('id') == card), None)
+        if not it or it.get('type') in ('area', 'arrow', 'ink') or it.get('truth') or it.get('ask'):
+            raise KeyError('no such card')
+        member = member or (team[1] if len(team) > 1 else team[0])
+        rid = 'r' + secrets.token_hex(6)
+        kind, words = 'card', str(it.get('text') or '')   # the card's own words only: item_words adds where it came from, and a
+        # teammate copied that line ("Why it is on the board: ...") into the card it rewrote (2026-12-18)
+        system = SYSTEM + '\n\nYOUR ROLE: you are the %s on this board\'s team. %s' % (member['name'], member.get('role', '')) + \
+            learned(os.path.dirname(self.dir), member.get('id')) + CARD_RULES
+        prompt = self.context(bid, [card]) + ('\n\nTHE CARD YOU WERE HANDED [%s] (%s), as it reads now:\n%s'
+                                              % (card, kind, words.strip() or '(empty)'))
+        prompt += '\n\nWHAT SHOULD BE TRUE ON THIS CARD WHEN YOU ARE DONE (the person\'s own words): ' + task
+        rules = self.rules()
+        if rules:
+            prompt += '\n\nTHE USER\'S STANDING RULES FOR EVERY TEAM (follow them over anything else here):\n' + rules
+        prompt += self.truth_text(bid)
+        u = board_unit(board)
+        r = {'id': rid, 'board': bid, 'task': task, 'status': 'queued', 'created': now_ms(), 'frame': card, 'focus': card,
+             'card': card, 'lay': {'u': u, 'pad': 28 * u, 'gap': 18 * u, 'card': 220 * u, 'inner': 660 * u, 'cx': 0, 'cy': 0, 'rowH': 0},
+             'steps': [], 'selected': [card], 'lead': False, 'member': member, 'parent': None, 'children': [], 'intent': None,
+             'done_when': None, 'ask': task, 'model': 'code' if member.get('id') in STRONG_ROLES else None,
+             'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': prompt}]}
+        self.step(r, 'Handed this card: ' + task[:200])
+        with self.lock:
+            self.runs[rid] = r
+        self.save(r)
+        self.changed(bid)
+        self.q.put(rid)
+        return r
+
+    def who(self, r):
+        m = r.get('member') or {}
+        return {'name': m.get('name') or 'Agent', 'color': m.get('color') or '#1d4ed8'}
+
+    def use_card(self, r, name, a, call_id):
+        if name == 'rewrite_card':
+            text = re.sub(r'(?m)^\(Why it is on the board:.*\)\s*$\n?', '', str(a.get('text') or '')).strip()[:6000]
+            if not text:
+                return 'Not done: give the whole new text of the card.'
+            if not self.store.edit_item(r['board'], r['card'], {'text': text}):
+                r['frame_gone'] = True
+                return 'The card was deleted, so there is nothing to rewrite.'
+            r['rewrote'] = r.get('rewrote', 0) + 1
+            r['focus'] = r['card']
+            self.step(r, 'Rewrote the card' if r['rewrote'] == 1 else 'Rewrote the card again')
+            self.changed(r['board'])
+            return 'Done: the card now reads as you wrote it.'
+        if name == 'ask_user':
+            q = ' '.join(str(a.get('question') or '').split())[:600]
+            if r.get('question'):
+                return 'You already asked a question; wait for that answer first.'
+            if not q:
+                return 'Not asked: write the question.'
+            if r.get('ask_refused', 0) < 2 and ON_THE_BOARD.search(q):
+                r['ask_refused'] = r.get('ask_refused', 0) + 1
+                return ('Not asked: that is on the board, not something only the person knows. Read it with read_item, then go '
+                        'on. Ask the person only for a choice only they can make.')
+            note = self.decision_note(r, q, ask_choices(a))
+            if not note:
+                r['frame_gone'] = True
+                return 'The card was deleted, so the job stops.'
+            r['question'] = {'call': call_id, 'text': q, 'note': note['id']}
+            self.step(r, 'Asked you: ' + q[:160])
+            return None
+        if not r.get('rewrote') and not r.get('card_finish_told'):   # finish
+            r['card_finish_told'] = True
+            return ('Not finished: the card has not changed yet. Put your result into it with rewrite_card (if you found '
+                    'nothing, say that on the card, and why), then finish.')
+        r['summary'] = str(a.get('summary') or '')[:2000]
+        r['finished'] = True
+        self.step(r, 'Finished')
+        return 'Done.'
+
+    def decision_note(self, r, question, choices):
+        """A question as a card beside the card the teammate works on: to its right, else under it, left of it or above it,
+        wherever nothing is in the way."""
+        u = r['lay']['u']
+
+        def put(board):
+            items = board.get('items') or []
+            c = next((i for i in items if i.get('id') == r['card']), None)
+            if not c:
+                return None
+            fs = max(14 * u, .8 * float(c.get('fs') or 0))   # as big as the card it is about (it was a third its size, 2026-12-18)
+            w, gap = max(300 * u, float(c['w'])), 30 * u
+            h = fs * (9 + 3.4 * len(choices) + len(question) * fs * .55 / w * 1.5)
+            # the card's real height: the stored one is the page's last measure, from before the rewrite made it longer
+            ch = max(float(c['h']), (sum(max(1, -(-len(x) * float(c.get('fs') or 16) * .55 // float(c['w']))) for x in str(c.get('text') or '').split('\n')) + 1) * float(c.get('fs') or 16) * 1.45)
+            hits = lambda x, y: any(i is not c and i.get('type') not in ('area', 'arrow', 'ink') and i['x'] < x + w and i['x'] + i['w'] > x
+                                    and i['y'] < y + h and i['y'] + i['h'] > y for i in items if 'x' in i)
+            row = [i for i in items if 'x' in i and i.get('type') not in ('area', 'arrow', 'ink') and i['y'] < c['y'] + ch and i['y'] + i['h'] > c['y']]
+            spots = [(c['x'] + c['w'] + gap, c['y']), (c['x'], c['y'] + ch + gap), (c['x'] - w - gap, c['y']), (c['x'], c['y'] - h - gap)]
+            x, y = next((p for p in spots if not hits(*p)), (max(i['x'] + i['w'] for i in row) + gap, c['y']))   # else past the end of its row
+            new = {'id': 'a' + secrets.token_hex(5), 'type': 'note', 'text': question, 'color': 'none', 'fill': '#ffffff', 'grow': 'h', 'fs': fs,
+                   'ask': r['id'], 'who': self.who(r), 'agent': r['id'], 'x': x, 'y': y, 'w': w, 'h': h,
+                   'z': max([i.get('z', 1) for i in items] + [1]) + 1, **({'choices': choices} if choices else {}),
+                   'why': {'by': self.who(r)['name'], 'task': r['task'][:400], 'when': now_ms(), 'run': r['id']}}
+            items.append(new)
+            return new
+        new = self.store.edit_board(r['board'], put)
+        if new:
+            self.changed(r['board'])
+        return new
+
+    def card_wrap_up(self, r):
+        """Out of steps: one last turn to put what it has into the card."""
+        r['messages'].append({'role': 'user', 'content': 'You are out of steps. Put what you have into the card now with '
+                              'rewrite_card (say on it what is still missing), then finish.'})
+        try:
+            msg = self.call(r['messages'], [t for t in CARD_TOOLS if t['function']['name'] in ('rewrite_card', 'finish')], r.get('model'))
+        except (OSError, ValueError, KeyError):
+            msg = {}
+        for c in msg.get('tool_calls') or []:
+            try:
+                a = json.loads(c['function'].get('arguments') or '{}')
+            except ValueError:
+                continue
+            if c['function']['name'] == 'rewrite_card' and isinstance(a, dict):
+                self.use_card(r, 'rewrite_card', a, c.get('id'))
+        self.step(r, 'Ran out of steps; put what it had into the card')
+
+    # ---------- what is true on the board ----------
+    def truth_item(self, bid):
+        try:
+            return next((i for i in self.board_items(bid) if i.get('truth')), None)
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def truth_text(self, bid):
+        """The board's "What's true" card as words for a job's first message ('' when the board has none)."""
+        t = self.truth_item(bid)
+        facts = [f for f in (t or {}).get('facts') or [] if str(f.get('text') or '').strip()]
+        if not facts:
+            return ''
+        day = lambda f: time.strftime('%b %d', time.localtime((f.get('when') or 0) / 1000)) if f.get('when') else ''
+        done = ['- %s (%s)' % (f['text'], ', '.join(x for x in (f.get('by'), day(f)) if x)) for f in facts if not f.get('open')]
+        open_ = ['- ' + f['text'] for f in facts if f.get('open')]
+        return ('\n\nWHAT IS TRUE ON THIS BOARD (settled by the person and by earlier jobs; read it first and build on it. If '
+                'you find a line is wrong, say so plainly with what you found):\n' + '\n'.join(done or ['- (nothing settled yet)']) +
+                ('\nNOT DECIDED YET:\n' + '\n'.join(open_) if open_ else ''))
+
+    def truth_add(self, r):
+        """A job that finished adds what it settled to the board's "What's true" card: a few facts or decisions every later
+        job should know, and what is still open. Only what the job's own result says; nothing when it settled nothing."""
+        if r.get('card'):
+            got = next((i for i in self.board_items(r['board']) if i.get('id') == r['card']), None)
+            result = 'THE CARD, AS THE JOB LEFT IT:\n' + talk.item_words(got, self.reader)[1] if got else ''
+        else:
+            result = 'WHAT THE JOB PUT ON THE BOARD:\n' + self.frame_words(r)
+        result = (result + '\n\nITS SUMMARY: ' + (r.get('summary') or ''))[-7000:]
+        had = [f for f in ((self.truth_item(r['board']) or {}).get('facts') or [])]
+        out = talk.chat([{'role': 'system', 'content': TRUTH}, {'role': 'user', 'content': 'THE TASK: %s\n\n%s\n\nALREADY ON THE CARD:\n%s'
+                          % (r['task'][:1500], result, '\n'.join('- ' + str(f.get('text')) for f in had) or '(nothing yet)')}],
+                        500, timeout=120, job='agents')
+        out = out if isinstance(out, dict) else {}
+        seen = {plain(f.get('text') or '') for f in had}
+        by = 'The team' if r.get('lead') else (r.get('member') or {}).get('name') or 'An agent'
+        new = []
+        for key, is_open in (('facts', False), ('open', True)):
+            for t in (out.get(key) or [])[:3 if not is_open else 2]:
+                t = ' '.join(str(t).split())[:220]
+                if t and plain(t) not in seen:
+                    seen.add(plain(t))
+                    new.append({'text': t, 'by': by, 'when': now_ms(), 'run': r['id'], **({'open': True} if is_open else {})})
+        if new:
+            self.store.add_truth(r['board'], new, TRUTH_LIMIT)
+            self.step(r, 'Added %d line%s to "What\'s true on this board"' % (len(new), '' if len(new) == 1 else 's'))
+
     # ---------- keeping runs ----------
     def step(self, r, text):
         r['steps'] = (r['steps'] + [{'t': now_ms(), 'text': text}])[-300:]
@@ -4320,6 +4553,25 @@ class Runner:
         with open(path + '.tmp', 'w') as f:
             json.dump({k: v for k, v in r.items() if k != 'checking'}, f)   # 'checking' lives in memory only: saved, a restart left
         os.replace(path + '.tmp', path)                                         # the Lead sure someone was checking, and it never woke
+
+
+TRUTH = """A job on a Clewbert board just finished. The board has a card called "What's true on this board": short
+lines every later job reads first. From the job's result below, write what it SETTLED that later work should build on: a
+fact it found (with its number or name), a decision made, or a choice the person made when asked. Also what is still open:
+a choice nobody has made yet. Only what the result itself says: never a guess, never advice, never what the job did ("The
+team searched..."), never a description of the work itself ("The draft is 74 words", "The card lists three caterers"). Leave out what is already on the card. Most jobs settle one to three things; a job that settled nothing
+gets empty lists. Each line one plain sentence, at most 25 words. The person who owns the board reads these lines: call
+them "you", never by name ("You raised the budget to $2,000", not "Sam raised the budget").
+Reply with JSON only: {"facts": ["..."], "open": ["..."]}"""
+
+
+def ask_choices(a):
+    """The choices an ask_user call offered: 2 or 3 short answers, or none."""
+    c = a.get('choices') if isinstance(a, dict) else None
+    if not isinstance(c, list):
+        return []
+    out = [' '.join(str(x).split())[:120] for x in c if str(x).strip()][:3]
+    return out if len(out) >= 2 else []
 
 
 def text_calls(content):
