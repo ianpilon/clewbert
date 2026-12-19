@@ -28,6 +28,7 @@ if not ssl.get_default_verify_paths().cafile and os.path.exists('/etc/ssl/cert.p
 import guide, integrations, models, talk
 import openloom
 import briefs
+import feed   # Clewbert for X: does a post on X fit a board the user watches
 try:
     import push   # phone notifications; needs the cryptography package, everything else runs without it
 except ImportError:
@@ -513,6 +514,33 @@ def agent_space():
         return sid
 
 
+TEMP_SPACE_FILE = os.path.join(DATA, 'temp_space')
+TEMP_DAYS = 7
+
+
+def temp_space():
+    """The Temporary space: quick research from Clewbert for X lands here, so it starts out disposable. A board in it
+    goes to the trash 7 days after it was made (the trash is not erased: a board can be brought back), unless an agent is
+    still working on it. Drag a board out of the space to keep it. Top level, made on first use."""
+    with LOCK:
+        sp = read_spaces()
+        try:
+            with open(TEMP_SPACE_FILE) as f:
+                sid = f.read().strip()
+        except OSError:
+            sid = ''
+        if not any(x['id'] == sid for x in sp['spaces']):
+            hit = next((x for x in sp['spaces'] if x['name'].lower().startswith('temporary') and not x.get('parent')), None)
+            if not hit:
+                hit = {'id': secrets.token_hex(6), 'name': 'Temporary (deleted after %d days)' % TEMP_DAYS, 'created': now_ms()}
+                sp['spaces'].append(hit)
+                write_json(SPACES, sp)
+            sid = hit['id']
+            with open(TEMP_SPACE_FILE, 'w') as f:
+                f.write(sid)
+        return sid
+
+
 def rules_board():
     """The one board of standing rules every agent team reads (made on first use, one sticky note per rule)."""
     try:
@@ -976,6 +1004,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, p) if p else self.reply(404, {'error': 'no such agent'})
         if parts == ['api', 'boards', 'status']:   # the board list's pills: which boards have agents at work, a question, or work not looked at
             return self.reply(200, {'boards': RUNNER.board_status()})
+        if parts == ['api', 'feed', 'temp']:   # Clewbert for X: the Temporary space, for quick research boards (temp_space)
+            return self.reply(200, {'space': temp_space(), 'days': TEMP_DAYS})
         if parts == ['api', 'tasks']:   # the phone app's Agents screen: every task on every board
             names = board_names()
             return self.reply(200, {'runs': [dict(r, boardName=names[r['board']]) for r in RUNNER.view() if r['board'] in names]})
@@ -1418,6 +1448,11 @@ class Handler(BaseHTTPRequestHandler):
                     os.replace(path + '.tmp', path)
             READER.add(name)
             return self.reply(201, {'src': 'api/images/' + name})
+        if parts == ['api', 'feed', 'match']:   # Clewbert for X, for a post the user stopped on in X (feed.py)
+            try:
+                return self.reply(200, feed.match(json.loads(self.read_body() or b'{}'), BRIEFER, read_board, READER))
+            except OSError as e:   # no model, or it did not answer: the extension shows nothing for this post
+                return self.reply(503, {'error': str(e) or 'The model did not answer.'})
         if len(parts) == 3 and parts[:2] == ['api', 'agents'] and BOARD_ID.match(parts[2]):
             req = json.loads(self.read_body())
             task = str(req.get('task') or '').strip()
@@ -3485,6 +3520,35 @@ def put_away_agent_boards():
 
 ROUTER = router.Router(DATA, incoming_board(), read_board, edit_board, RUNNER, PUSH or _NoPush())
 threading.Thread(target=put_away_agent_boards, daemon=True).start()
+
+
+def clear_temporary_boards():
+    """Once an hour: a board in the Temporary space made more than 7 days ago goes to the trash, the same move as deleting
+    it by hand (kept in DATA/trash, so it can be brought back). A board an agent is still working on waits for the next pass."""
+    while True:
+        try:
+            home = temp_space()
+            cut = now_ms() - TEMP_DAYS * 86400 * 1000
+            busy = {r['board'] for r in RUNNER.view() if r['status'] in agents.ACTIVE}
+            for b in all_boards():
+                if b.get('space') != home or (b.get('created') or now_ms()) >= cut or b['id'] in busy:
+                    continue
+                with LOCK:
+                    try:
+                        os.replace(board_path(b['id']), os.path.join(TRASH, '%s-%d.json' % (b['id'], now_ms())))
+                        BRIEFER.forget(b['id'])
+                    except FileNotFoundError:
+                        continue
+                    if os.path.exists(talk_path(b['id'])):
+                        os.replace(talk_path(b['id']), os.path.join(TRASH, 'talk-%s-%d.json' % (b['id'], now_ms())))
+                print('%s moved the temporary board "%s" (%s) to the trash: made more than %d days ago'
+                      % (time.strftime('%Y-%m-%d %H:%M:%S'), b.get('name', ''), b['id'], TEMP_DAYS), flush=True)
+        except Exception as e:   # never takes the server down
+            print('%s temporary-board pass failed: %s: %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), type(e).__name__, e), flush=True)
+        time.sleep(3600)
+
+
+threading.Thread(target=clear_temporary_boards, daemon=True).start()
 
 
 def skills_page():

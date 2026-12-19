@@ -19,6 +19,7 @@ frame on the board, and the agents fill it with notes, links, working demos and 
 - **Your models, your choice:** in Settings (the gear), pick the model for each job (voice, agents, builders, vision): a model server on your own machine, or OpenAI, xAI or Anthropic with your own key. Keys stay on your server. To use your own model server, pick **Your own** on the welcome screen, or add its address under **Your own model servers** in Settings (anything that serves `/v1/models` the OpenAI way: Ollama, LM Studio, vLLM, llama.cpp); its models then show in each job's list.
 - **Connected apps:** in Settings, under **Connected apps**, agents can use your Gmail, Google Drive and Google Calendar, and any MCP tool server you add by address. Nothing goes through a middleman: Clewbert talks to Google directly through a sign-in app you make once in your own Google Cloud account (Settings walks you through it, about 10 minutes, with a link for each step). Reading and searching run on their own; sending an email, adding a calendar event or any tool that changes something waits for your yes on the board. Each board can switch connected apps off. Google only sends you back to an https address or to localhost, so connect Google from `http://localhost:<port>` or from behind https.
 - **Miro import:** New board > Import from Miro.
+- **On X too:** [Clewbert for X](https://github.com/ianpilon/clewbert-for-x), the companion Chrome extension, shows which of your boards each post fits and sends any post to a board with your instructions for an agent. See [below](#companion-clewbert-for-x).
 
 ## Run it
 
@@ -81,3 +82,18 @@ Apache License 2.0. See `LICENSE` and `NOTICE`.
 ## Phone widget (Android)
 
 An "Ask" bar for the phone's home screen, like the Google bar but for your boards: tap the words for the search box, the mic for the voice, the bulb for the task list, with a live line of waiting questions, running tasks and finished work. Install the `.apk` from the [releases page](https://github.com/ianpilon/clewbert/releases); the setup and build steps are in [widget/android/README.md](widget/android/README.md). Settings > Phone widget shows the address and the token to enter. Prefer a plain icon? Chrome's menu, Add to Home screen, works as before.
+
+## Companion: Clewbert for X
+
+[Clewbert for X](https://github.com/ianpilon/clewbert-for-x) is a Chrome extension that brings your boards into your X feed. Under each post it shows three bars you can read at a glance (real information, self-promotion, and how well the post fits one of your boards), a remix idea for the board it fits, and any post idea, lead or market signal. **Work with this** sends the post to a board with your own instructions (or a one-click fact-check), and you follow the agents' work from X until **View result** opens it under the post.
+
+![Clewbert for X under three posts on X: a useful build that fits a board, a paid pitch, and a passing hello (synthetic examples)](docs/clewbert-for-x.png)
+
+What Clewbert gives it:
+
+- **Board matching** (`POST api/feed/match`): for a post you stop on, which of the boards you watch it fits and why, on the model on your own machine when there is one (a local model picked for the voice in Settings, or `CANVAS_MODEL_URL`), else the model Settings picks for the voice. With a local model, board contents never leave your machine.
+- **A Temporary space** (`GET api/feed/temp`): quick research from X lands on boards in a space called "Temporary (deleted after 7 days)". A board there goes to the trash (which is not erased) 7 days after it was made, unless an agent is still working on it. Drag a board out of the space to keep it.
+- Its usual board and task calls, for saving posts and starting jobs.
+
+To connect it: install the extension (its README has the steps), then in its menu, under **Your Clewbert**, enter this server's address (for example `http://localhost:8135`) and press **Allow access**. If Clewbert sits behind Cloudflare Access, also add a Cloudflare service token there.
+
