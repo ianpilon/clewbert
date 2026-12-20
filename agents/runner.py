@@ -155,6 +155,18 @@ def passages_for(claim, sources, n=6, size=1000):
     return [c for _, c in scored[:n]]
 
 
+def same_fact(a, b):
+    """Two sentences about the same fact, by their numbers and words. The evidence card once called "From £28" not backed
+    while What's true kept a line built on it: two questions to the model, two answers (2026-12-20)."""
+    def keys(t):
+        return ({w[:5] for w in re.findall(r'[a-z]{4,}', t.lower()) if w not in DULL}, set(re.findall(r'\d+(?:\.\d+)?', t)))
+    (wa, na), (wb, nb) = keys(a), keys(b)
+    shared = len(wa & wb)
+    if na and nb:
+        return bool(na & nb) and shared >= 2   # the same number, about the same thing
+    return not (na or nb) and shared >= max(3, 0.6 * min(len(wa), len(wb)))
+
+
 FILE_NAMED = re.compile(r'(?<![\w/.:-])[\w][\w.-]{1,80}\.(?:md|csv|svg|png|jpe?g|pdf|html?|txt|json|docx|xlsx|zip)\b(?![/\w])', re.I)
 
 
@@ -1543,11 +1555,12 @@ class Runner:
         except (OSError, ValueError, KeyError):
             self.step(r, 'The evidence check could not run')
             return [], 0
-        bad = []
+        bad, r['unbacked'] = [], []
         for c in claims:
             why = self.unbacked(c, sources)
             if why:
                 bad.append('"%s" (%s)' % (c, why))
+                r['unbacked'].append(c)   # What's true leaves these out too: the board never says both
         self.step(r, 'Evidence check: %d of %d facts backed by what the team read' % (len(claims) - len(bad), len(claims)))
         return bad, len(claims)
 
@@ -4653,7 +4666,8 @@ class Runner:
         for key, is_open in (('facts', False), ('open', True)):
             for t in (out.get(key) or [])[:3 if not is_open else 2]:
                 t = ' '.join(str(t).split())[:220]
-                if t and not is_open and plain(t) not in seen and self.unbacked(t, sources):   # every later job reads these lines first:
+                if t and not is_open and plain(t) not in seen and (any(same_fact(t, u) for u in r.get('unbacked') or [])
+                                                                   or self.unbacked(t, sources)):   # every later job reads these lines first:
                     dropped.append(t)   # a fact nothing the job read backs up stays off the card (2026-12-19), or one wrong claim
                     continue            # becomes the board's truth for every job after it
                 if t and plain(t) not in seen:
