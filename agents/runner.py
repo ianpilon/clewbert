@@ -92,7 +92,7 @@ BUILD = re.compile(r"\b(demo|prototype|build|make (?:a|me a|an)|page|site|websit
 READ_TOOLS = ('read_web_page', 'read_item', 'search_board', 'read_frame', 'web_search', 'read_page_source', 'read_code', 'search_code',
               'browser_open', 'browser_look', 'browser_click', 'browser_type', 'browser_scroll', 'browser_select', 'browser_back',
               'box_run', 'box_read', 'code_files', 'code_search', 'code_read')   # tools whose result is text the agent saw with its own eyes (what its own computer printed counts;
-# Ian's own code too: without it a team that read the app's code was told its quotes were on no page, and the evidence check called 10 of 12 facts unbacked, 2026-12-19)
+# the user's own code too: without it a team that read the app's code was told its quotes were on no page, and the evidence check called 10 of 12 facts unbacked, 2026-12-19)
 
 
 def plain(text):
@@ -1491,8 +1491,8 @@ class Runner:
                   '#e7f6ec' if v['pass'] else '#fff4e0')
         self.step(r, 'Final check against the intent: %s' % ('passed' if v['pass'] else 'gaps found'))
         if v['pass'] or r.get('final_retry'):   # this check ends the job: each fact the answer rests on, against what the team read.
-            bad, n = self.evidence_check(r, self.frame_words(r) + '\n' + summary)   # a report card for Ian, not a gate: the local model
-            if n:   # still rejects some facts its sources do state, so it informs and never sends a job back (Ian, 2026-12-19)
+            bad, n = self.evidence_check(r, self.frame_words(r) + '\n' + summary)   # a report card for the user, not a gate: the local model
+            if n:   # still rejects some facts its sources do state, so it informs and never sends a job back (2026-12-19)
                 self.card(r, ('Evidence check: %d of %d facts this answer rests on are not backed by anything the team read. Check '
                               'these before you rely on them:\n' % (len(bad), n) + '\n'.join('- ' + b for b in bad)) if bad else
                           'Evidence check: each of the %d facts this answer rests on is backed by something the team read.' % n,
@@ -3219,7 +3219,7 @@ class Runner:
         return new
 
     def mini_put(self, r, target_id, item=None, adopt=(), title=''):
-        """A board item and what belongs with it in one small frame of their own (Ian, 2026-12-18: "a mini canvas of
+        """A board item and what belongs with it in one small frame of their own (2026-12-18: "a mini canvas of
         content for the objects"): the item on top, its files and cards under it. A new file (item) joins the frame, the
         same file name again replaces it; adopt = ids of things already on the board to move in. Files an earlier job
         stacked over the item join too. Then the job's small frames are laid out again (mini_layout). Returns the new
@@ -3472,7 +3472,7 @@ class Runner:
     def add_file(self, r, name, text, above=None):   # above = the item the file goes with
         """A Markdown file made by an agent: kept content-addressed with the dropped files, its words kept for search, and a
         file card for it in the run's frame (the same card a dropped .md gets), or right above a board item when `above`
-        names one (Ian: each post's copy over its screenshot, 2026-12-18). A bad `above` is a sentence, nothing made."""
+        names one (each post's copy over its screenshot, 2026-12-18). A bad `above` is a sentence, nothing made."""
         above = str(above or '').strip('[] ')
         if above:
             target = next((i for i in self.board_items(r['board']) if i['id'] == above), None)

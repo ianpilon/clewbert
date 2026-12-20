@@ -3050,7 +3050,7 @@ function cvFrameBg(c){const t=/^tex:([a-z0-9-]{1,40})$/.exec(c||'');return t?`ur
 const CV_TEXT_FILLS=[['','No fill'],['#ffffff','White'],['#fafaf7','Off-white'],['#fbf5e6','Cream'],['#f3eee4','Sand'],['#eef0f3','Light grey'],['#eaf2fd','Pale blue'],['#ecf7ec','Pale green']];
 const CV_NOTE={color:''};   // '' = the usual yellow
 const CV_NOTE_COLORS=['','#ff9f40','#ff746c','#9b63d6','#55c3ec','#a8de4c','#ffffff'];   // the icon's yellow, then bright pad colours: orange, light red, purple, blue, green; white
-// the bar over selected words: one highlighter per sticky note colour (Ian, 2026-12-14)
+// the bar over selected words: one highlighter per sticky note colour (2026-12-14)
 $('#cvFmt').insertAdjacentHTML('beforeend',CV_NOTE_COLORS.map(c=>`<button type="button" data-k="hl" data-c="${c||'#fde047'}" title="Highlight"><span class="hl-dot" style="background:${c||'#fde047'}"></span></button>`).join(''));
 const CV_PEN_COLORS=['#1f2430','#e5484d','#2563eb','#16a34a','#f59e0b','#9333ea'];
 const CV_EMOJIS='👍 👎 👉 👈 👆 👇 🙌 👏 🙏 💪 🤝 ❤️ 🔥 ⭐ ✅ ❌ ❓ 💡 🎯 🚀 📌 📍 🏁 ⚠️ 🔒 💰 📅 ⏰ 🧠 👀 🎉 😀 😂 😍 🤔 😬 😢 😡 💯'.split(' ');   // hands first, together
@@ -3262,7 +3262,7 @@ function cvUseTool(e){
     const sel=(cvBoard?cvBoard.items:[]).filter(i=>cvSel.has(i.id)&&i.type==='area');
     if(!sel.length)return;sel.forEach(i=>{i.color=b.dataset.c;const f=$('#cvWorld').querySelector(`.cv-item[data-id="${i.id}"] .frame`);if(f)f.style.background=cvFrameBg(i.color);});cvSave();};
   $('#cvNoteColors').onclick=e=>{const b=e.target.closest('.sw');if(!b)return;CV_NOTE.color=b.dataset.c;document.querySelectorAll('#cvNoteColors .sw').forEach(x=>x.classList.toggle('on',x===b));
-    // also recolours the sticky notes that are selected now (Ian, 2026-12-14)
+    // also recolours the sticky notes that are selected now (2026-12-14)
     const sel=(cvBoard?cvBoard.items:[]).filter(i=>cvSel.has(i.id)&&i.type==='note'&&i.color!=='none'&&!i.card);
     if(!sel.length)return;sel.forEach(i=>{if(b.dataset.c)i.color=b.dataset.c;else delete i.color;});cvRender();cvGroupBox();cvSave();};
   $('#cvPenColors').onclick=e=>{const b=e.target.closest('.sw');if(!b)return;CV_PEN.color=b.dataset.c;document.querySelectorAll('#cvPenColors .sw').forEach(x=>x.classList.toggle('on',x===b));};

@@ -286,7 +286,7 @@ def x_entries(lines):
 def x_post(url, page):
     """An X post as the page reader got it (a reader not signed in), as clean Markdown: the post once, what it answers,
     when it was posted and its counts, any video's length, the replies X shows, the author. The raw text repeats the post
-    three times among sign-up lines (Ian's JEPA board, 2026-12-18). Returns (markdown, has_video), or None when it is
+    three times among sign-up lines (a board about JEPA, 2026-12-18). Returns (markdown, has_video), or None when it is
     not an X post page or its layout is not the one known here."""
     m = X_POST.match(url or '')
     if not m:
