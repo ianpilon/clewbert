@@ -51,6 +51,11 @@ BOX_TOKEN = os.environ.get('BOX_TOKEN') or (open(os.environ['BOX_TOKEN_FILE']).r
 LOOK_FROM, LOOK_EVERY, LOOK_AGAIN = 30, 20, 10   # a second look at a teammate's steps: first at 30, then every 20; 10 after it was found stuck
 BOX_STEPS = 250          # an engineer with a computer of its own installs, builds, runs and fixes: far more turns than a part that reads (the step log keeps 300)
 BOX_BACK = 8000          # characters of a command's output the agent gets back (the first third and the last two thirds)
+# a job that names the engineer or asks for a program that has to be run to exist goes to the engineer, whatever words the
+# planner chose for the hand-back: "have an engineer build a command-line game with unit tests in its own computer" went
+# to a plain agent, which made a demo page (2026-12-14)
+CODE_JOB = re.compile(r"\b(?:engineers?\b|its own computer|command[- ]line|unit tests?|run the tests|(?:python|node|bash|shell) (?:script|program|"
+                      r"tool|game|module|package)|\w+\.py\b|pip install|npm install|git clone|github\.com/)", re.I)
 BOX_FILE = 300 << 20     # bytes of one file brought from the box to the board
 YES = re.compile(r"^\W*(yes|yeah|yep|ok|okay|sure|go|go ahead|do it|approved?|confirm(ed)?)\b", re.I)
 KEEP_RESULTS = 4          # the newest tool results stay whole; older ones are cut short so a long run fits the context
@@ -860,7 +865,7 @@ class Runner:
         team = self.team(bid)['members']
         if member is None and (mode == 'one' or not models.flag('teams')):   # Teams switch off (Settings): one agent does the job
             mode = 'one'
-            if re.search(r"code changes|engineer's computer", str((intent or {}).get('deliver') or '')):
+            if re.search(r"code changes|engineer's computer", str((intent or {}).get('deliver') or '')) or CODE_JOB.search('%s %s' % (task, ask or '')):
                 member = dict(STARTERS['engineer'], id='engineer')   # only an engineer has the code tools and the proof step
         if member is None and mode == 'team' and len(team) > 1:
             member = team[0]   # the Lead
