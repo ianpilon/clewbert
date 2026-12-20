@@ -15,7 +15,14 @@ frame on the board, and the agents fill it with notes, links, working demos and 
 
 - **Canvas:** sticky notes, text, arrows, frames, drawing, emoji, images, videos, PDFs and any dropped file. Copy and paste (also between boards), Option-drag to copy. Boards live in spaces.
 - **Talk to your boards:** questions are answered only from what is on the board, with the items it used highlighted. Works from one board, one space, or all boards.
-- **Agent teams:** each board has a team: a Lead and teammates with roles in plain words, in an org chart you can rearrange. A task goes to the Lead, who hands parts to teammates (each part is its own frame, joined by an arrow) and writes the final answer. Agents can search the web, read pages and code, use a real browser, and build demos you can open. They ask before anything that sends, buys, books, posts or signs up.
+- **Agent teams:** each board has a team: a Lead and teammates with roles in plain words, in an org chart you can rearrange. A task goes to the Lead, who hands parts to teammates (each part is its own frame, joined by an arrow) and writes the final answer. Agents can search the web, read pages and code, use a real browser, and build demos you can open. They ask before anything that sends, buys, books, posts or signs up. The **Teams** switch in Settings is on to start with; switched off, one agent does the whole job, which is faster but less reliable on big jobs (on 15 real jobs the team passed all 15 and one agent passed 12).
+- **Hand a card to a teammate:** select a card and press the people button to pick a teammate. It rewrites that one card and touches nothing else on the board.
+- **Questions as cards:** when an agent needs you, its question shows up as a card on the board, with choices to tap. Every question waiting for you across all boards is listed on the Agents screen under **Waiting on you**, with the one holding up the most work first.
+- **What's true on this board:** a card that keeps what the board has settled: your answers to agents' questions (what was asked, what you chose and what you turned down) and facts a finished job could back up from what it read. Every later job reads it first, so you are not asked the same thing twice.
+- **Evidence check:** when a job ends, the facts its answer rests on are looked up in what the agents actually read. A green card says they are all backed; an amber card lists any fact nothing they read backs up, or that only an out-of-date file backs. It is a report: it never stops a job.
+- **Your own code:** when a job is about one of your own code bases, the agents check what they write about it in the code, and a file on the board that describes that code gets marked out of date when the code has changed since.
+- **Reports as pages:** every Markdown file an agent saves gets a web page beside it, ready to open, print or send.
+- **Share a board to look at:** in a board's menu, **Share this board** with named people by email. They can open that board and look at it, and nothing else. This needs Cloudflare Access in front of the app (see [Sharing boards](#sharing-boards)).
 - **Your models, your choice:** in Settings (the gear), pick the model for each job (voice, agents, builders, vision): a model server on your own machine, or OpenAI, xAI or Anthropic with your own key. Keys stay on your server. To use your own model server, pick **Your own** on the welcome screen, or add its address under **Your own model servers** in Settings (anything that serves `/v1/models` the OpenAI way: Ollama, LM Studio, vLLM, llama.cpp); its models then show in each job's list.
 - **Connected apps:** in Settings, under **Connected apps**, agents can use your Gmail, Google Drive and Google Calendar, and any MCP tool server you add by address. Nothing goes through a middleman: Clewbert talks to Google directly through a sign-in app you make once in your own Google Cloud account (Settings walks you through it, about 10 minutes, with a link for each step). Reading and searching run on their own; sending an email, adding a calendar event or any tool that changes something waits for your yes on the board. Each board can switch connected apps off. Google only sends you back to an https address or to localhost, so connect Google from `http://localhost:<port>` or from behind https.
 - **Miro import:** New board > Import from Miro.
@@ -69,6 +76,20 @@ at `/ears` next to the app.
 
 **Keep it private.** The key is stored on the machine that runs Clewbert. If you put Clewbert on the internet, put a
 sign-in in front of it (Cloudflare Access is supported), or anyone who finds it can use your key.
+
+## Sharing boards
+
+Shared boards are opened at `/shared/` on your app's address. They need Cloudflare Access in front of the app: add a
+second Access application for the `/shared` path that lets people sign in with a one-time code sent to their email.
+Clewbert itself decides what each signed-in person sees, so a guest sees only the boards shared with their address,
+can change nothing, and reaches no other part of the app. In the data folder, `shares.json` holds who may see what:
+
+```json
+{"owners": ["you@example.com"], "aud": ["<the audience tag of the /shared Access application>"], "boards": {}}
+```
+
+Put your own address under `owners` and the application's audience tag under `aud`; Clewbert fills in `boards` as you
+share. `tools/test_sharing.py` checks the wall on a throwaway copy.
 
 ## Your data
 
