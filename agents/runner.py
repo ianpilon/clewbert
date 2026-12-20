@@ -958,6 +958,8 @@ class Runner:
                  'parent': r.get('parent'), 'created': r['created'], 'ended': r.get('ended'), 'summary': r.get('summary'),
                  'step': r['steps'][-1]['text'] if r['steps'] else '', 'steps': len(r['steps']),
                  'question': (r.get('question') or {}).get('text'), 'note': (r.get('question') or {}).get('note'),
+                 'asked': (r.get('question') or {}).get('at') or (r['steps'][-1]['t'] if r.get('question') and r['steps'] else None),   # for ranking what waits on you
+                 'want': (r.get('intent') or {}).get('want') if isinstance(r.get('intent'), dict) and not r.get('parent') else None,   # what the job is for, beside its question
                  'page': r.get('page_url'), 'demo_v': r.get('demo_v', 0), 'error': r.get('error'), 'gaps': r.get('gaps'),
                  'demos': ['api/demos/%s.html' % d for d in r.get('demos', {})],
                  'crew': [{k: m.get(k) for k in ('id', 'name', 'color', 'why', 'done_when', 'role')} for m in r['crew']] if r.get('crew') else None,
@@ -2383,7 +2385,7 @@ class Runner:
             note = self.place(r, {'type': 'note', 'text': str(a.get('question', ''))[:600], 'color': 'none', 'fill': '#ffffff', 'grow': 'h',
                                   'ask': r['id'], 'fs': 14 * u, 'who': self.who(r), **({'choices': choices} if choices else {})},
                               300 * u, (190 + 46 * len(choices)) * u)
-            r['question'] = {'call': call_id, 'text': str(a.get('question', ''))[:600], 'note': note and note['id']}
+            r['question'] = {'call': call_id, 'text': str(a.get('question', ''))[:600], 'note': note and note['id'], 'at': now_ms()}
             self.step(r, 'Asked you: ' + r['question']['text'][:160])
             return None
         if name in CODE_NAMES:
@@ -4524,7 +4526,7 @@ class Runner:
             if not note:
                 r['frame_gone'] = True
                 return 'The card was deleted, so the job stops.'
-            r['question'] = {'call': call_id, 'text': q, 'note': note['id']}
+            r['question'] = {'call': call_id, 'text': q, 'note': note['id'], 'at': now_ms()}
             self.step(r, 'Asked you: ' + q[:160])
             return None
         if not r.get('rewrote') and not r.get('card_finish_told'):   # finish
