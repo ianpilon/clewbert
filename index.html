@@ -1953,7 +1953,7 @@ async function openBoard(id){
   cvSel=new Set();
   // retry link previews that never landed (interrupted fetch) — max 3 attempts each
   // (an agent's link cards stay compact: its layout counts on their size)
-  if(!GUEST)cvBoard.items.forEach(i=>{if(i.type==='link'&&!i.unfurl&&!i.agent&&!cvAppLink(i.url)&&(i.tries||0)<3){i.tries=(i.tries||0)+1;i.pending=true;cvUnfurl(id,i.id,i.url);}});
+  if(!GUEST)cvBoard.items.forEach(i=>{if(i.type==='link'&&(!i.unfurl||cvBlankX(i))&&!i.agent&&!cvAppLink(i.url)&&(i.tries||0)<3){i.tries=(i.tries||0)+1;i.pending=true;cvUnfurl(id,i.id,i.url);}});
   VC.hl=new Set();
   cvBoard.items.forEach(i=>{if(i.agent)agSeen(id).add(i.id);});AG.runs=[];
   if(!HOME.spaces.length)await loadSpaces();
@@ -3318,6 +3318,7 @@ function paintCanvasPreview(items,box,count,bounds,maxK){   // maxK: a cover may
 
 // URL unfurling: title, description and picture for pasted links, read by our own server from the page's tags
 // (no outside service, so no daily limit). Falls back to a plain link card.
+function cvBlankX(i){return i.unfurl.title==='X'&&!i.unfurl.img&&/^https?:\/\/(www\.|mobile\.)?(x|twitter)\.com\//.test(i.url||'');}   // X once sent our server an empty page: ask again
 async function cvUnfurl(boardId,itemId,url){
   const patch=async fn=>{
     if(cvBoardId===boardId&&cvBoard){const it=cvBoard.items.find(i=>i.id===itemId);if(it){fn(it);cvSettle(it);cvRender();cvSave();}return;}

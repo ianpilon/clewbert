@@ -418,7 +418,8 @@ def unfurl(url):
     host = urllib.parse.urlsplit(url).hostname or ''
     if not re.match(r'^https?://', url) or not host or any(PRIVATE_NET.match(a[4][0]) for a in socket.getaddrinfo(host, None)):
         raise ValueError
-    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
+    x = re.search(r'(^|\.)(x|twitter)\.com$', host)   # X sends a browser an empty page titled "X"; a link-preview reader gets the post (2026-12-20)
+    req = urllib.request.Request(url, headers={'User-Agent': 'Twitterbot/1.0' if x else 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
                                                '(KHTML, like Gecko) Chrome/130.0 Safari/537.36', 'Accept-Language': 'en'})
     with urllib.request.urlopen(req, timeout=8) as f:
         if 'html' not in (f.headers.get('Content-Type') or ''):
