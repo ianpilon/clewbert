@@ -45,11 +45,15 @@ def load():
     return _cache['data']
 
 
-FLAGS = ('critic', 'notes', 'teams')   # on/off switches: teams = a Lead designs a team for each job; off, one agent does the job (2026-12-10: on 15 real jobs one agent passed 12 in 70 min, the team 11 in 186 min); critic = the plan critic reviews every team design before the team starts (off until its experiment is done, 2026-11-05); notes = a long result an agent read gets notes before it is cut short (off until tried on real jobs, 2026-12-09)
+FLAGS = ('critic', 'notes', 'teams')   # on/off switches: teams = a Lead designs a team for each job; off, one agent does the job (2026-12-19: on 15 real jobs the team passed 15 in 137 min, one agent 12 in 76 min; so on until switched off); critic = the plan critic reviews every team design before the team starts (off until its experiment is done, 2026-11-05); notes = a long result an agent read gets notes before it is cut short (off until tried on real jobs, 2026-12-09)
+
+
+FLAGS_ON = ('teams',)   # switches that are on until someone switches them off in Settings
 
 
 def flag(name):
-    return bool((load().get('flags') or {}).get(name))
+    v = (load().get('flags') or {}).get(name)
+    return name in FLAGS_ON if v is None else bool(v)
 
 
 BUDGET = 600   # model calls one job may use before it is stopped (the Lead and every part together); 0 in Settings = no limit
@@ -67,7 +71,7 @@ def public():
     return {'jobs': {j: s.get('jobs', {}).get(j) or {'provider': 'local', 'model': ''} for j in JOBS},
             'keys': {p: ('…' + k[-4:]) if k else '' for p, k in ((p, s.get('keys', {}).get(p)) for p in PROVIDERS)},
             'providers': {p: v['name'] for p, v in PROVIDERS.items()}, 'servers': s.get('servers') or [],
-            'flags': {f: bool((s.get('flags') or {}).get(f)) for f in FLAGS}, 'budget': budget()}
+            'flags': {f: flag(f) for f in FLAGS}, 'budget': budget()}
 
 
 def save(change):
