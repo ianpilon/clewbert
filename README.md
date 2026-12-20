@@ -28,6 +28,45 @@ frame on the board, and the agents fill it with notes, links, working demos and 
 - **Miro import:** New board > Import from Miro.
 - **On X too:** [Clewbert for X](https://github.com/ianpilon/clewbert-for-x), the companion Chrome extension, shows which of your boards each post fits and sends any post to a board with your instructions for an agent. See [below](#companion-clewbert-for-x).
 
+## What it looks like
+
+All of these come from one real job on the made-up **Plan a team offsite** example board, run on a model on a local
+machine, not a cloud service: "Find three venues that fit our goals and limits, with prices, and recommend one. Before you recommend one, ask
+me which week in June we prefer."
+
+**A team at work.** The Lead designed a team of four for this job (the chart at the top). Each teammate's part is its
+own frame on the board, joined to the Lead's answer by an arrow.
+
+![A job on the board: the Team for this job chart with a Lead and four teammates, the Lead's answer on the left, and each teammate's part in its own frame, joined by arrows](docs/team-at-work.jpg)
+
+**Questions as cards.** The team needed a decision, so the question came up as a card under its answer, with choices to
+tap. The job waits there until you choose.
+
+<img src="docs/question-card.png" width="520" alt="The end of the Lead's answer, then a card: The team needs your call. Which week in June should we aim for? Three choices to tap, and a box to type something else">
+
+**Waiting on you.** The same question on the Agents screen, which lists every question waiting for you on any board.
+
+<img src="docs/waiting-on-you.png" width="620" alt="The Agents screen: Waiting on you, 1. The week question, what the job is for, and which board it is on">
+
+**What's true on this board.** Your answer went on the card the moment you tapped it: what was asked, what you chose,
+and what you turned down. When the job ended it added the facts it could back up, and what is still open.
+
+<img src="docs/whats-true.png" width="460" alt="The What's true on this board card: your choice of the second week of June, two facts from the team, and two lines under Not decided yet">
+
+**Evidence check.** At the end of the job, the facts its answer rests on were looked up in what the team read. Here 7 of
+12 were not backed by anything it read, so the card lists them for you to check. It is a report: it never stops a job.
+
+<img src="docs/evidence-check.png" width="660" alt="The Evidence check: 7 of 12 facts this answer rests on are not backed by anything the team read, then the list of them">
+
+**Hand a card to a teammate.** Select any card and press the people button: pick the whole team, or one teammate to
+rewrite just that card.
+
+<img src="docs/hand-a-card.png" width="620" alt="A selected sticky note with the people button pressed: Hand this card to: Whole team, Lead, Researcher, Writer">
+
+**The Teams switch** in Settings, and **Share this board** in a board's menu:
+
+<img src="docs/teams-switch.png" width="400" alt="Settings: Teams, a Lead and teammates, or one agent, switched on"> <img src="docs/share-board.png" width="340" alt="Share this board: people you add can open this board and look at it, with a box for their email address">
+
 ## Run it
 
 Needs macOS (pictures and PDFs are read with Apple's on-device text recognition) and the Python that comes with it. No packages to install.

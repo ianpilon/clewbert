@@ -1330,7 +1330,7 @@ class Runner:
         pick = said if len(said) <= 160 else said[:157].rsplit(' ', 1)[0] + '...'
         picked = next((c for c in choices if said.lower().startswith(c.lower())), None)   # a tapped choice, maybe with a reason after it
         others = [c for c in choices if c != picked] if picked else []
-        line = 'Asked "%s", you %s "%s"%s.' % (ask.rstrip('?.') + '?', 'chose' if picked else 'said', pick,
+        line = 'Asked "%s", you %s "%s"%s.' % (ask if ask.endswith(('?', ')')) else ask.rstrip('.') + '?', 'chose' if picked else 'said', pick,
                                               ' over ' + ' and '.join('"%s"' % c for c in others) if others else '')
         self.store.add_truth(r['board'], [{'text': line, 'by': 'You', 'when': now_ms(), 'run': r['id'], 'decision': True,
                                            'question': ask, 'answer': said[:600], 'choices': choices}], TRUTH_LIMIT)

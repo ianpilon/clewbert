@@ -837,8 +837,9 @@
   .stg .stg-job{border:1px solid var(--border);border-radius:10px;padding:9px 10px;margin-top:6px}
   .stg .stg-jn{font-size:12.5px;color:var(--muted);margin-bottom:6px}
   .stg .stg-jn b{color:var(--ink);font-size:13.5px;margin-right:4px}
-  .stg .stg-flag{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.45;color:var(--muted)}
-  .stg .stg-flag input{margin:3px 0 0;flex:none}
+  .stg .stg-flag{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.45;color:var(--muted);text-transform:none;font-weight:400;letter-spacing:0;margin-top:0}   /* not the form labels' small capitals (2026-12-20) */
+  .stg .oe-row .stg-flag input{margin:3px 0 0;flex:none}
+  .stg .oe-row .stg-flag input[type=checkbox]{width:auto;min-width:16px}   /* the form rows' input rule squeezed the box to nothing */
   .stg .stg-res{font-size:12px;margin-top:5px;line-height:1.4}
   .stg .stg-res.ok{color:var(--green)}
   .stg .stg-res.bad{color:var(--red)}
