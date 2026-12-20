@@ -90,7 +90,8 @@ BUILDING = re.compile(r"\b(build|make|create|code|implement|fix|rebuild)\w*\b.{0
 BUILD = re.compile(r"\b(demo|prototype|build|make (?:a|me a|an)|page|site|website|app|tool|interface|screen|ui|ux|dashboard|landing)\b", re.I)
 READ_TOOLS = ('read_web_page', 'read_item', 'search_board', 'read_frame', 'web_search', 'read_page_source', 'read_code', 'search_code',
               'browser_open', 'browser_look', 'browser_click', 'browser_type', 'browser_scroll', 'browser_select', 'browser_back',
-              'box_run', 'box_read')   # tools whose result is text the agent saw with its own eyes (what its own computer printed counts)
+              'box_run', 'box_read', 'code_files', 'code_search', 'code_read')   # tools whose result is text the agent saw with its own eyes (what its own computer printed counts;
+# Ian's own code too: without it a team that read the app's code was told its quotes were on no page, and the evidence check called 10 of 12 facts unbacked, 2026-12-19)
 
 
 def plain(text):
@@ -125,7 +126,10 @@ def read_sources(r):
                 names[tc.get('id')] = (tc.get('function') or {}).get('name')
         elif m.get('role') == 'tool' and names.get(m.get('tool_call_id')) in READ_TOOLS:
             c = m.get('content')
-            parts.append(c if isinstance(c, str) else json.dumps(c))
+            c = c if isinstance(c, str) else json.dumps(c)
+            if names.get(m.get('tool_call_id')) in ('code_read', 'code_search'):   # the line numbers the code came with ("527: ", "agents/x.py:527: ")
+                c = re.sub(r'(?m)^(?:[\w./-]+:)?\d+: ', '', c)   # are not words of it: a quote across two lines had "528" in the middle (2026-12-19)
+            parts.append(c)
     return parts
 
 
