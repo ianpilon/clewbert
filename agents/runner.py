@@ -112,6 +112,11 @@ def read_corpus(r):
     counts: an analyst was refused six quotes of a teammate's own notes it had just read, 2026-11-09). The task it was
     given and the checker's words are left out on purpose: that is how an invented quote travelled from a checker, through
     the Lead's brief, into a reader's 'exact' notes (2026-11-04). A Lead also gets its teammates' frames: corpus()."""
+    return plain('\n'.join(read_sources(r)))
+
+
+def read_sources(r):
+    """The results of this run's read tools, each as it came back (the evidence the final check looks claims up in)."""
     names = {}
     parts = []
     for m in r.get('messages') or []:
@@ -121,7 +126,28 @@ def read_corpus(r):
         elif m.get('role') == 'tool' and names.get(m.get('tool_call_id')) in READ_TOOLS:
             c = m.get('content')
             parts.append(c if isinstance(c, str) else json.dumps(c))
-    return plain('\n'.join(parts))
+    return parts
+
+
+DULL = {'that', 'this', 'with', 'from', 'there', 'their', 'which', 'what', 'when', 'have', 'does', 'only', 'each', 'into', 'than', 'they', 'were', 'been', 'will', 'also', 'more', 'most', 'some', 'such', 'about'}
+
+
+def passages_for(claim, sources, n=6, size=1000):
+    """The stretches of what was read that share the most words with a claim, rare words counting most: what the checker
+    gets to look in. A file read four times is one passage, not four (the four best were once the same file, 2026-12-18)."""
+    keys = {w[:5] for w in re.findall(r'[a-z]{4,}', claim.lower()) if w not in DULL} | set(re.findall(r'\d+', claim))   # word stems ("polls", "poll") and every number
+    chunks, seen = [], set()
+    for s in sources:
+        for i in range(0, max(len(s), 1), size):
+            chunk = s[max(0, i - 200):i + size]
+            if plain(chunk) not in seen:
+                seen.add(plain(chunk))
+                chunks.append((chunk, chunk.lower()))
+    weight = {k: 1.0 + 1.0 / max(1, sum(1 for _, low in chunks if k in low)) for k in keys}   # every word counts, rare ones a little more
+    scored = [(sum(weight[k] for k in keys if k in low), chunk) for chunk, low in chunks]
+    scored = [x for x in scored if x[0] > 0]
+    scored.sort(key=lambda x: -x[0])
+    return [c for _, c in scored[:n]]
 
 
 FILE_NAMED = re.compile(r'(?<![\w/.:-])[\w][\w.-]{1,80}\.(?:md|csv|svg|png|jpe?g|pdf|html?|txt|json|docx|xlsx|zip)\b(?![/\w])', re.I)
@@ -1433,9 +1459,48 @@ class Runner:
                   ('Final check: not everything. ' + ('Missing: %s' % v['missing'] if v['missing'] else v['why'])),
                   '#e7f6ec' if v['pass'] else '#fff4e0')
         self.step(r, 'Final check against the intent: %s' % ('passed' if v['pass'] else 'gaps found'))
+        if v['pass'] or r.get('final_retry'):   # this check ends the job: each fact the answer rests on, against what the team read.
+            bad, n = self.evidence_check(r, self.frame_words(r) + '\n' + summary)   # a report card for Ian, not a gate: the local model
+            if n:   # still rejects some facts its sources do state, so it informs and never sends a job back (Ian, 2026-12-19)
+                self.card(r, ('Evidence check: %d of %d facts this answer rests on are not backed by anything the team read. Check '
+                              'these before you rely on them:\n' % (len(bad), n) + '\n'.join('- ' + b for b in bad)) if bad else
+                          'Evidence check: each of the %d facts this answer rests on is backed by something the team read.' % n,
+                          '#fff4e0' if bad else '#e7f6ec')
         if v['pass'] or r.get('final_retry'):   # this check ends the job: settle teammates who contradict each other
             self.conflicts(r, kids)
         return v
+
+    def evidence_check(self, r, answer):
+        """NVIDIA's NOCA has an assessor that judges each requirement against evidence; this is ours, with the server as the
+        judge. The model lists the facts the answer rests on and copies the words that back each one; the server keeps a
+        fact only when those words really are in what the job read, and not only in a file marked out of date. A team said
+        the app had no list of waiting tasks across boards, from an old write-up, and the shape-only check passed it
+        (2026-12-18). -> (facts not backed, each with why; how many facts were checked)"""
+        sources = [s for x in self.job_runs(r) for s in read_sources(x)]
+        try:
+            claims = talk.claims_of(answer)
+        except (OSError, ValueError, KeyError):
+            self.step(r, 'The evidence check could not run')
+            return [], 0
+        bad = []
+        for c in claims:
+            try:
+                quote = talk.support_for(c, passages_for(c, sources))
+            except (OSError, ValueError, KeyError):
+                continue   # the model did not answer: not counted against the team
+            key = plain(quote)
+            found = [s for s in sources if len(key) >= 15 and key in plain(s)]
+            if found:   # real words, but do they show it? Asked apart from the hunt, with nothing else in view
+                try:
+                    found = found if talk.quote_shows(c, quote) else []
+                except (OSError, ValueError, KeyError):
+                    pass
+            if not found:
+                bad.append('"%s" (no source says so)' % c)
+            elif all('OUT OF DATE:' in s[:400] for s in found):
+                bad.append('"%s" (only an out-of-date file says so)' % c)
+        self.step(r, 'Evidence check: %d of %d facts backed by what the team read' % (len(claims) - len(bad), len(claims)))
+        return bad, len(claims)
 
     def conflicts(self, r, kids):
         """A card for each fact two teammates disagree on, saying which one is right (a verifier once wrote that the user's
@@ -1554,7 +1619,7 @@ class Runner:
                     out.append(words)
                 else:
                     out.append(it.get('text') or it.get('url') or it.get('label') or '')
-        return '\n'.join(x for x in out if x and not x.startswith(('Done when: ', 'Check: ', 'Final check: ', 'Intent\n', 'Team for this job\n')))
+        return '\n'.join(x for x in out if x and not x.startswith(('Done when: ', 'Check: ', 'Final check: ', 'Evidence check: ', 'Intent\n', 'Team for this job\n')))
 
     def card(self, r, text, color):
         """A wide card in a run's frame: the done-when bar, a check's verdict."""

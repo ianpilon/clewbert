@@ -1583,6 +1583,48 @@ def check_part(task, done_when, frame_text):
             'why': ' '.join(str(out.get('why') or '').split())[:300]}
 
 
+CLAIMS = """You read the answer an AI team gave on the user's Clewbert board and list the FACTS it rests on: things it says
+are true about the world, a product, a person, a number, or what an app has, lacks or does. Leave out opinions, advice,
+plans and recommendations ("build X", "do not copy Y"), and anything the team only says it did. List every distinct fact,
+the ones the conclusion depends on most first, at most 12, each as one short sentence in your own words. ONE fact per
+line: split "X does A, while Y lacks B" or "A, so B" into separate facts, and keep a conclusion drawn from a fact ("so
+there is no single list") as a fact of its own. A fact named
+once in passing (a sum of money, a date, who funded or built something) counts as much as a long one.
+Reply with JSON only: {"claims": ["<fact>", ...]}"""
+
+SUPPORT = """You check one fact against passages an AI team read. Copy, word for word, the shortest stretch of a passage (one
+or two sentences) that shows the fact is true. Copy it exactly as written there, nothing changed or joined. If no passage
+shows it, the quote is empty: never write words of your own, never quote a passage that only comes near it. A fact that
+something is missing needs a passage that says it is missing.
+Reply with JSON only: {"quote": "<the exact words, or empty>"}"""
+
+
+def claims_of(answer):
+    """The facts an answer rests on (at most 12)."""
+    out = chat([{'role': 'system', 'content': CLAIMS}, {'role': 'user', 'content': 'THE ANSWER:\n' + str(answer)[:12000]}], 800, timeout=120)
+    got = (out if isinstance(out, dict) else {}).get('claims') or []
+    return [' '.join(str(c).split())[:300] for c in got if str(c).strip()][:12]
+
+
+def support_for(claim, passages):
+    """The exact words, copied from the passages, that show the claim is true; '' when none does."""
+    out = chat([{'role': 'system', 'content': SUPPORT}, {'role': 'user', 'content': 'THE FACT: %s\n\nTHE PASSAGES:\n%s' % (
+        claim, '\n\n'.join('--- passage %d ---\n%s' % (i + 1, p) for i, p in enumerate(passages)) or '(none)')}], 400, timeout=120)
+    return ' '.join(str((out if isinstance(out, dict) else {}).get('quote') or '').split())
+
+
+SHOWS = """You get one fact and one quote. Does the quote, on its own, show that the fact is true? Yes only when a reader
+of the quote alone would know the fact; no when the quote is only on the same topic, says something near it, or shows
+just part of it.
+Reply with JSON only: {"shows": true or false}"""
+
+
+def quote_shows(claim, quote):
+    """Does this quote, read alone, show the claim is true?"""
+    out = chat([{'role': 'system', 'content': SHOWS}, {'role': 'user', 'content': 'THE FACT: %s\n\nTHE QUOTE: "%s"' % (claim, quote)}], 60, timeout=60)
+    return (out if isinstance(out, dict) else {}).get('shows') is True
+
+
 ADVISE = """You are the advisor: a fresh pair of eyes, with none of the agent's history, asked once, briefly, when an AI agent working on the user's Clewbert board has
 fallen short of its task and is about to try again. You see the task, what done looks like, what the checker said is
 missing, what the agent put on the board, and its recent steps. Say what to do differently THIS time, concretely: which
