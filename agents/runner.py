@@ -1474,13 +1474,43 @@ class Runner:
             self.conflicts(r, kids)
         return v
 
+    def evidence(self, r):
+        """What a job's facts may rest on: everything its runs read, and every answer the person gave it."""
+        out = []
+        for x in self.job_runs(r):
+            out += read_sources(x)
+            out += [m['content'] for m in x.get('messages') or [] if m.get('role') == 'tool' and isinstance(m.get('content'), str)
+                    and m['content'].startswith('The person answered: ')]
+        return out
+
+    def unbacked(self, fact, sources):
+        """Why a fact is not backed by the sources ('no source says so', 'only an out-of-date file says so'), or '' when it is.
+        The model copies the words that back it; the server checks they are really there; a second question checks they show it.
+        A model that does not answer is not counted against the fact."""
+        try:
+            quote = talk.support_for(fact, passages_for(fact, sources))
+        except (OSError, ValueError, KeyError):
+            return ''
+        key = plain(quote)
+        found = [s for s in sources if len(key) >= 15 and key in plain(s)]
+        if found:
+            try:
+                found = found if talk.quote_shows(fact, quote) else []
+            except (OSError, ValueError, KeyError):
+                pass
+        if not found:
+            return 'no source says so'
+        if all('OUT OF DATE:' in s[:400] for s in found):
+            return 'only an out-of-date file says so'
+        return ''
+
     def evidence_check(self, r, answer):
         """NVIDIA's NOCA has an assessor that judges each requirement against evidence; this is ours, with the server as the
         judge. The model lists the facts the answer rests on and copies the words that back each one; the server keeps a
         fact only when those words really are in what the job read, and not only in a file marked out of date. A team said
         the app had no list of waiting tasks across boards, from an old write-up, and the shape-only check passed it
         (2026-12-18). -> (facts not backed, each with why; how many facts were checked)"""
-        sources = [s for x in self.job_runs(r) for s in read_sources(x)]
+        sources = self.evidence(r)
         try:
             claims = talk.claims_of(answer)
         except (OSError, ValueError, KeyError):
@@ -1488,21 +1518,9 @@ class Runner:
             return [], 0
         bad = []
         for c in claims:
-            try:
-                quote = talk.support_for(c, passages_for(c, sources))
-            except (OSError, ValueError, KeyError):
-                continue   # the model did not answer: not counted against the team
-            key = plain(quote)
-            found = [s for s in sources if len(key) >= 15 and key in plain(s)]
-            if found:   # real words, but do they show it? Asked apart from the hunt, with nothing else in view
-                try:
-                    found = found if talk.quote_shows(c, quote) else []
-                except (OSError, ValueError, KeyError):
-                    pass
-            if not found:
-                bad.append('"%s" (no source says so)' % c)
-            elif all('OUT OF DATE:' in s[:400] for s in found):
-                bad.append('"%s" (only an out-of-date file says so)' % c)
+            why = self.unbacked(c, sources)
+            if why:
+                bad.append('"%s" (%s)' % (c, why))
         self.step(r, 'Evidence check: %d of %d facts backed by what the team read' % (len(claims) - len(bad), len(claims)))
         return bad, len(claims)
 
@@ -4603,15 +4621,22 @@ class Runner:
         seen = {plain(f.get('text') or '') for f in had}
         by = 'The team' if r.get('lead') else (r.get('member') or {}).get('name') or 'An agent'
         new = []
+        sources, dropped = self.evidence(r), []
         for key, is_open in (('facts', False), ('open', True)):
             for t in (out.get(key) or [])[:3 if not is_open else 2]:
                 t = ' '.join(str(t).split())[:220]
+                if t and not is_open and plain(t) not in seen and self.unbacked(t, sources):   # every later job reads these lines first:
+                    dropped.append(t)   # a fact nothing the job read backs up stays off the card (2026-12-19), or one wrong claim
+                    continue            # becomes the board's truth for every job after it
                 if t and plain(t) not in seen:
                     seen.add(plain(t))
                     new.append({'text': t, 'by': by, 'when': now_ms(), 'run': r['id'], **({'open': True} if is_open else {})})
         if new:
             self.store.add_truth(r['board'], new, TRUTH_LIMIT)
             self.step(r, 'Added %d line%s to "What\'s true on this board"' % (len(new), '' if len(new) == 1 else 's'))
+        if dropped:
+            self.step(r, 'Kept %d line%s off "What\'s true on this board": nothing it read backs %s up: %s' % (
+                len(dropped), '' if len(dropped) == 1 else 's', 'it' if len(dropped) == 1 else 'them', '; '.join(dropped))[:600])
 
     # ---------- keeping runs ----------
     def step(self, r, text):
