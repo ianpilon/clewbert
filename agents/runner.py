@@ -58,6 +58,7 @@ CODE_JOB = re.compile(r"\b(?:engineers?\b|its own computer|command[- ]line|unit 
                       r"tool|game|module|package)|\w+\.py\b|pip install|npm install|git clone|github\.com/)", re.I)
 BOX_FILE = 300 << 20     # bytes of one file brought from the box to the board
 YES = re.compile(r"^\W*(yes|yeah|yep|ok|okay|sure|go|go ahead|do it|approved?|confirm(ed)?)\b", re.I)
+NO = re.compile(r"^\W*(no|nope|don'?t|do not|stop|cancel|skip)\b", re.I)   # a bare no is a go-ahead's other half, not a decision to keep
 KEEP_RESULTS = 4          # the newest tool results stay whole; older ones are cut short so a long run fits the context
 OLD_RESULT_CHARS = 400
 NOTES_MIN = 1500          # with the notes switch on: a reading result this long gets notes when it leaves view (shorter ones are cut as before)
@@ -1306,10 +1307,34 @@ class Runner:
         r['approved'] = bool(YES.search(str(text)))   # a yes lets one waiting browser action through
         r['messages'].append({'role': 'tool', 'tool_call_id': q['call'], 'content': 'The person answered: ' + str(text)[:2000]})
         self.step(r, 'You answered: ' + str(text)[:200])
+        try:
+            self.record_decision(r, q, str(text))
+        except Exception as e:   # the record is a help, never a reason the answer does not get through
+            print('decision %s: %s' % (rid, e), flush=True)
         r['status'] = 'queued'
         self.save(r)
         self.q.put(rid)
         return True
+
+    def record_decision(self, r, q, text):
+        """Your answer to an agent's question goes on the board's "What's true" card at once, by code: what was asked, what
+        you chose, the choices you turned down, and your own words (so any reason you gave is kept). A later job reads it
+        first instead of asking again. A bare yes, no or ok to a question with no choices is a go-ahead for one action,
+        not a decision, and is left off (2026-12-19)."""
+        said = ' '.join(text.split())
+        choices = q.get('choices') or []
+        if not said or (not choices and len(said.split()) <= 3 and (YES.search(said) or NO.search(said))):
+            return
+        ask = ' '.join(str(q.get('text') or '').split())
+        ask = ask if len(ask) <= 140 else ask[:137].rsplit(' ', 1)[0] + '...'
+        pick = said if len(said) <= 160 else said[:157].rsplit(' ', 1)[0] + '...'
+        picked = next((c for c in choices if said.lower().startswith(c.lower())), None)   # a tapped choice, maybe with a reason after it
+        others = [c for c in choices if c != picked] if picked else []
+        line = 'Asked "%s", you %s "%s"%s.' % (ask.rstrip('?.') + '?', 'chose' if picked else 'said', pick,
+                                              ' over ' + ' and '.join('"%s"' % c for c in others) if others else '')
+        self.store.add_truth(r['board'], [{'text': line, 'by': 'You', 'when': now_ms(), 'run': r['id'], 'decision': True,
+                                           'question': ask, 'answer': said[:600], 'choices': choices}], TRUTH_LIMIT)
+        self.step(r, 'Put your answer on "What\'s true on this board"')
 
     def stop(self, rid):
         r = self.runs.get(rid)
@@ -2385,7 +2410,7 @@ class Runner:
             note = self.place(r, {'type': 'note', 'text': str(a.get('question', ''))[:600], 'color': 'none', 'fill': '#ffffff', 'grow': 'h',
                                   'ask': r['id'], 'fs': 14 * u, 'who': self.who(r), **({'choices': choices} if choices else {})},
                               300 * u, (190 + 46 * len(choices)) * u)
-            r['question'] = {'call': call_id, 'text': str(a.get('question', ''))[:600], 'note': note and note['id'], 'at': now_ms()}
+            r['question'] = {'call': call_id, 'text': str(a.get('question', ''))[:600], 'note': note and note['id'], 'at': now_ms(), 'choices': choices}
             self.step(r, 'Asked you: ' + r['question']['text'][:160])
             return None
         if name in CODE_NAMES:
@@ -4522,11 +4547,12 @@ class Runner:
                 r['ask_refused'] = r.get('ask_refused', 0) + 1
                 return ('Not asked: that is on the board, not something only the person knows. Read it with read_item, then go '
                         'on. Ask the person only for a choice only they can make.')
-            note = self.decision_note(r, q, ask_choices(a))
+            choices = ask_choices(a)
+            note = self.decision_note(r, q, choices)
             if not note:
                 r['frame_gone'] = True
                 return 'The card was deleted, so the job stops.'
-            r['question'] = {'call': call_id, 'text': q, 'note': note['id'], 'at': now_ms()}
+            r['question'] = {'call': call_id, 'text': q, 'note': note['id'], 'at': now_ms(), 'choices': choices}
             self.step(r, 'Asked you: ' + q[:160])
             return None
         if not r.get('rewrote') and not r.get('card_finish_told'):   # finish
@@ -4653,7 +4679,8 @@ class Runner:
 
 TRUTH = """A job on a Clewbert board just finished. The board has a card called "What's true on this board": short
 lines every later job reads first. From the job's result below, write what it SETTLED that later work should build on: a
-fact it found (with its number or name), a decision made, or a choice the person made when asked. Also what is still open:
+fact it found (with its number or name), or a decision made. Leave out the person's answers to questions: the app puts
+those on the card itself, the moment they answer. Also what is still open:
 a choice nobody has made yet. Only what the result itself says: never a guess, never advice, never what the job did ("The
 team searched..."), never a description of the work itself ("The draft is 74 words", "The card lists three caterers"). Leave out what is already on the card. Most jobs settle one to three things; a job that settled nothing
 gets empty lists. Each line one plain sentence, at most 25 words. The person who owns the board reads these lines: call
