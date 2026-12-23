@@ -103,7 +103,7 @@ for the agent team). Their content is made up. Change them or delete them; delet
 | `AGENT_VISION_MODEL_URL`, `AGENT_VISION_MODEL` | A model that can see, to check demo screenshots |
 | `AGENT_WORKERS` | Tasks at once (default 3) |
 | `SEARXNG_URL` | Your own SearXNG for web search (json format on) |
-| `BROWSER_URL`, `BROWSER_TOKEN` | A real browser for agents: run `browser/service.py PORT` on any machine with Playwright |
+| `BROWSER_URL`, `BROWSER_TOKEN` | A real browser for agents: run `browser/service.py PORT` on any machine with Playwright and Lightpanda (see below) |
 | `BOX_URL`, `BOX_TOKEN_FILE` | A computer of its own for the Engineer: run `box/service.py PORT` on a machine with Docker that does not hold your boards (build the image once with `docker build -t ccbox:1 box/`, start it with `BOX_TOKEN` set). One sealed container per job, with the public internet and nothing else in reach. Without it the Engineer keeps only its shut-in terminal |
 | `CANVAS_TTS_URL` | Your own text-to-speech server (otherwise the OpenAI or xAI key speaks) |
 | `LIVE_VOICE_URL`, `LIVE_VOICE_VOICE`, `LIVE_VOICE_VOICES` | Experimental live voice (it hears you while it talks, and you can talk over it): the WebSocket address of a GPT-Live style voice gateway, the default voice, and a comma list of voices. The gateway must also accept `session.say.append` (speak this text word for word) and `session.output.stop`. Leave unset and nothing changes: the switch does not appear |
@@ -112,6 +112,21 @@ for the agent team). Their content is made up. Change them or delete them; delet
 Choices made in Settings win over these. Hearing and speaking use the OpenAI or xAI key, or Clewbert's own voice.
 If you set `CANVAS_TTS_URL`, Clewbert uses your own services instead: that speech server, and a speech-to-text service
 at `/ears` next to the app.
+
+**A browser for the agents.** Agents read most pages without one. For pages that need JavaScript or turn the plain
+reader away, they use [Lightpanda](https://github.com/lightpanda-io/browser), a light browser that only reads; to click,
+type or show you a page, they use Chromium. On the machine that will run the browser, in the Clewbert folder:
+
+```
+pip3 install playwright && python3 -m playwright install chromium
+curl -fsSL https://pkg.lightpanda.io/install.sh | LIGHTPANDA_DIR=browser/lightpanda bash
+BROWSER_TOKEN=<a secret you choose> python3 browser/service.py 8790
+```
+
+The second line needs `jq`, and works on Linux and macOS (on Windows, use WSL2). If Lightpanda is already somewhere else,
+set `LIGHTPANDA` to its full path when you start the service. Then start Clewbert with
+`BROWSER_URL=http://<that machine>:8790` and the same `BROWSER_TOKEN`. Without Lightpanda the browser still works, but
+agents miss some pages. Clewbert turns off Lightpanda's usage reporting.
 
 **Keep it private.** The key is stored on the machine that runs Clewbert. If you put Clewbert on the internet, put a
 sign-in in front of it (Cloudflare Access is supported), or anyone who finds it can use your key.
